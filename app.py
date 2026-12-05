@@ -95,7 +95,11 @@ with col_input:
 with col_preview:
     video_id = extract_video_id(raw_url)
     if video_id:
-        st.video(build_watch_url(video_id))
+        st.image(
+            f"https://youtube.com{video_id}/hqdefault.jpg",
+            caption=f"Video ID: {video_id}",
+            use_container_width=True,
+        )
     else:
         st.info("Enter a valid YouTube URL or ID on the left to preview the video.")
 
