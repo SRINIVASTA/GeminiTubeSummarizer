@@ -71,7 +71,7 @@ with st.sidebar:
             st.caption(f"{idx}. **{item['task']}** — `{item['source']}` ({item['mode']})")
 
 # --- Main Workspace ---
-st.title("🎬 Gemini Video Intelligence")
+st.title("🎬 Gemini YouTube Video Intelligence")
 st.caption("Enterprise YouTube summarization, transcription, and structured reporting.")
 
 raw_url = st.text_input(
