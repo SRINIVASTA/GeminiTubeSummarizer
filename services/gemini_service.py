@@ -28,11 +28,6 @@ PROMPT_TEMPLATES = {
     ),
 }
 
-SYSTEM_INSTRUCTION = (
-    "You are an enterprise media intelligence analyst. Deliver accurate, well-structured, "
-    "objective outputs grounded strictly in the provided video or transcript content."
-)
-
 
 @dataclass
 class AnalysisResult:
@@ -58,7 +53,7 @@ class GeminiVideoService:
 
     @staticmethod
     def _fetch_youtube_captions(video_url: str) -> Optional[str]:
-        """Zero-dependency fallback using YouTube's InnerTube player endpoint (works on cloud IPs)."""
+        """Zero-dependency fallback using YouTube's InnerTube player endpoint."""
         try:
             id_match = re.search(r"v=([a-zA-Z0-9_-]{11})", video_url)
             if not id_match:
@@ -127,7 +122,8 @@ class GeminiVideoService:
         transcript_text: Optional[str] = None,
         custom_prompt: Optional[str] = None,
     ) -> AnalysisResult:
-        prompt = custom_prompt.strip() if custom_prompt and custom_prompt.strip() else PROMPT_TEMPLATES[task]
+        base_prompt = custom_prompt.strip() if custom_prompt and custom_prompt.strip() else PROMPT_TEMPLATES[task]
+        prompt = f"You are a media intelligence analyst. {base_prompt}"
         start_time = time.perf_counter()
 
         retrying_call = retry.Retry(predicate=self._is_retriable, initial=1.0, maximum=10.0)(
@@ -137,11 +133,7 @@ class GeminiVideoService:
         # Mode 1: Manual transcript provided
         if transcript_text and transcript_text.strip():
             contents = f"{prompt}\n\n--- SOURCE TRANSCRIPT ---\n{transcript_text.strip()}"
-            response = retrying_call(
-                model=model,
-                contents=contents,
-                config=types.GenerateContentConfig(system_instruction=SYSTEM_INSTRUCTION, temperature=0.2),
-            )
+            response = retrying_call(model=model, contents=contents)
             source_mode = "Manual Transcript"
 
         # Mode 2: YouTube URL (Direct Video -> InnerTube Caption Fallback)
@@ -155,7 +147,6 @@ class GeminiVideoService:
                             types.Part(text=prompt),
                         ]
                     ),
-                    config=types.GenerateContentConfig(system_instruction=SYSTEM_INSTRUCTION, temperature=0.2),
                 )
                 source_mode = "Direct Video Stream"
             except Exception as exc:
@@ -173,7 +164,6 @@ class GeminiVideoService:
                 response = retrying_call(
                     model=model,
                     contents=f"{prompt}\n\n--- VIDEO CAPTIONS ---\n{captions}",
-                    config=types.GenerateContentConfig(system_instruction=SYSTEM_INSTRUCTION, temperature=0.2),
                 )
                 source_mode = "Caption Fallback"
         else:
