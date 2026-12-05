@@ -13,13 +13,11 @@ st.set_page_config(page_title="🎬 Gemini YouTube Summarizer", layout="wide")
 st.markdown(
     """
     <style>
-    /* Center the main title */
     h1 {
         text-align: center;
         color: #e0e0e0;
         margin-bottom: 40px;
     }
-    /* Buttons */
     .stButton>button {
         background-color: #333 !important;
         color: #ddd !important;
@@ -70,13 +68,13 @@ with st.sidebar:
 fetch = st.button("🚀 Fetch")
 
 # Helper functions
-def normalize_youtube_url(user_input: str) -> str:
-    """Converts bare video IDs, Shorts links, or youtu.be links into a standard watch URL."""
+def normalize_youtube_url(user_input: str) -> str | None:
+    """Extracts the 11-character video ID and returns a clean YouTube watch URL."""
     user_input = user_input.strip()
     match = re.search(r'(?:v=|\/shorts\/|youtu\.be\/|^)([a-zA-Z0-9_-]{11})(?:[&?\/]|$)', user_input)
     if match:
         return f"https://youtube.com{match.group(1)}"
-    return user_input
+    return None
 
 def create_txt_file(text: str) -> io.BytesIO:
     return io.BytesIO(text.encode('utf-8'))
@@ -105,6 +103,9 @@ if api_key:
             st.sidebar.warning("Please enter a YouTube URL or Video ID.")
         else:
             clean_url = normalize_youtube_url(youtube_url)
+            if not clean_url:
+                st.error("❌ Invalid YouTube URL or Video ID. Please check the link and try again.")
+                st.stop()
 
             with st.spinner("Processing..."):
                 prompt_map = {
@@ -157,8 +158,10 @@ if api_key:
                     if "Cannot fetch content from the provided URL" in err_msg:
                         st.error(
                             "❌ Gemini could not access this YouTube video. "
-                            "The creator may have restricted external access/embedding, "
+                            "The creator may have disabled external access/embedding, "
                             "or the video is private, age-restricted, or too long for your API tier."
                         )
                     else:
                         st.error(f"❌ Error: {err_msg}")
+else:
+    st.sidebar.warning("⚠️ Please enter your Google API key to continue.")
