@@ -11,7 +11,7 @@ from utils.exporters import generate_txt_report, generate_docx_report
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 
 st.set_page_config(
-    page_title="Gemini Video Intelligence",
+    page_title="Gemini YouTube Video Intelligence",
     page_icon="🎬",
     layout="wide",
 )
