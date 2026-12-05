@@ -2,3 +2,4 @@ streamlit
 google-genai>=1.0.0
 python-docx
 google-api-core
+pytest>=8.0.0
