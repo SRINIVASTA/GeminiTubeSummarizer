@@ -92,12 +92,15 @@ with col_input:
 
     run_btn = st.button("🚀 Analyze Video", type="primary", use_container_width=True)
 
+import streamlit.components.v1 as components
+
+# Replace the col_preview block in app.py with this:
 with col_preview:
     video_id = extract_video_id(raw_url)
     if video_id:
-        st.image(
-            f"https://youtube.com{video_id}/hqdefault.jpg",
-            use_container_width=True,
+        components.iframe(
+            f"https://youtube.com{video_id}",
+            height=240,
         )
     else:
         st.info("Enter a valid YouTube URL or ID on the left to preview the video.")
