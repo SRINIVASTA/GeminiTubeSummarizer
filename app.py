@@ -97,7 +97,6 @@ with col_preview:
     if video_id:
         st.image(
             f"https://youtube.com{video_id}/hqdefault.jpg",
-            caption=f"Video ID: {video_id}",
             use_container_width=True,
         )
     else:
