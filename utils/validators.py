@@ -13,4 +13,4 @@ def extract_video_id(raw_input: str) -> Optional[str]:
     return match.group(1) if match else None
 
 def build_watch_url(video_id: str) -> str:
-    return "https://youtube.com" + video_id
+    return "https://www.youtube.com/watch?v=" + video_id
