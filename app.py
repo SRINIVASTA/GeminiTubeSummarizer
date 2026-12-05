@@ -34,7 +34,7 @@ st.markdown(
 
 st.title("🎥 Gemini YouTube Video Summarizer")
 
-# Sidebar inputs with collapsed accessible labels
+# Sidebar inputs
 with st.sidebar:
     st.header("Settings")
 
@@ -64,16 +64,24 @@ with st.sidebar:
 
     st.caption("ℹ️ Example test URL: [https://youtube.com](https://youtube.com)")
 
+# Optional manual transcript fallback for restricted videos
+with st.expander("📝 Optional: Paste transcript manually (for restricted videos)"):
+    manual_transcript = st.text_area(
+        "Paste transcript here",
+        height=150,
+        placeholder="If a video blocks direct URL fetching, paste its YouTube transcript here and click Fetch.",
+        label_visibility="collapsed"
+    )
+
 # Fetch button
 fetch = st.button("🚀 Fetch")
 
 # Helper functions
 def normalize_youtube_url(user_input: str) -> str | None:
-    """Extracts the 11-character video ID and returns a clean YouTube watch URL."""
     user_input = user_input.strip()
     match = re.search(r'(?:v=|\/shorts\/|youtu\.be\/|^)([a-zA-Z0-9_-]{11})(?:[&?\/]|$)', user_input)
     if match:
-        return f"https://youtube.com{match.group(1)}"
+        return f"https://www.youtube.com/watch?v={match.group(1)}"
     return None
 
 def create_txt_file(text: str) -> io.BytesIO:
@@ -91,7 +99,6 @@ def create_docx_file(text: str) -> io.BytesIO:
 if api_key:
     client = genai.Client(api_key=api_key)
 
-    # Retry logic for quota errors
     is_retriable = lambda e: (isinstance(e, genai.errors.APIError) and e.code in {429, 503})
     if not hasattr(genai.models.Models.generate_content, '__wrapped__'):
         genai.models.Models.generate_content = retry.Retry(predicate=is_retriable)(
@@ -99,14 +106,9 @@ if api_key:
         )
 
     if fetch:
-        if not youtube_url:
-            st.sidebar.warning("Please enter a YouTube URL or Video ID.")
+        if not youtube_url and not manual_transcript.strip():
+            st.sidebar.warning("Please enter a YouTube URL or paste a transcript.")
         else:
-            clean_url = normalize_youtube_url(youtube_url)
-            if not clean_url:
-                st.error("❌ Invalid YouTube URL or Video ID. Please check the link and try again.")
-                st.stop()
-
             with st.spinner("Processing..."):
                 prompt_map = {
                     "Summary (3 sentences)": "Please summarize the video in 3 sentences.",
@@ -114,26 +116,36 @@ if api_key:
                     "Main points": "What are the key points or takeaways from this video?",
                     "Brief explanation": "Briefly explain what this video is about."
                 }
-
                 user_prompt = prompt_map.get(task, "Please summarize the video.")
 
                 try:
-                    response = client.models.generate_content(
-                        model='gemini-2.5-flash',
-                        contents=types.Content(
-                            parts=[
-                                types.Part(file_data=types.FileData(file_uri=clean_url)),
-                                types.Part(text=user_prompt)
-                            ]
+                    if manual_transcript.strip():
+                        response = client.models.generate_content(
+                            model='gemini-2.5-flash',
+                            contents=f"{user_prompt}\n\nTranscript:\n{manual_transcript}"
                         )
-                    )
+                    else:
+                        clean_url = normalize_youtube_url(youtube_url)
+                        if not clean_url:
+                            st.error("❌ Invalid YouTube URL or Video ID.")
+                            st.stop()
+
+                        response = client.models.generate_content(
+                            model='gemini-2.5-flash',
+                            contents=types.Content(
+                                parts=[
+                                    types.Part(file_data=types.FileData(file_uri=clean_url)),
+                                    types.Part(text=user_prompt)
+                                ]
+                            )
+                        )
+
                     text = response.text
 
                     st.success("✅ Done!")
                     st.markdown(f"### 📋 {task}")
                     st.write(text)
 
-                    # Downloads
                     txt_file = create_txt_file(text)
                     docx_file = create_docx_file(text)
 
@@ -157,9 +169,8 @@ if api_key:
                     err_msg = str(e)
                     if "Cannot fetch content from the provided URL" in err_msg:
                         st.error(
-                            "❌ Gemini could not access this YouTube video. "
-                            "The creator may have disabled external access/embedding, "
-                            "or the video is private, age-restricted, or too long for your API tier."
+                            "❌ Gemini could not access this YouTube video directly because the creator restricted external access. "
+                            "You can expand the **Paste transcript manually** box above to summarize it instead."
                         )
                     else:
                         st.error(f"❌ Error: {err_msg}")
