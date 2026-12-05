@@ -37,7 +37,7 @@ class VideoRestrictedError(Exception):
 
 class GeminiVideoService:
     def __init__(self, api_key: str):
-        self.client = genai.Client(api_key=api_key)
+        self.client = genai.Client(api_key=api_key.strip())
 
         is_retriable = lambda e: (isinstance(e, genai.errors.APIError) and e.code in {429, 503})
         if not hasattr(genai.models.Models.generate_content, "__wrapped__"):
@@ -47,47 +47,27 @@ class GeminiVideoService:
 
     @staticmethod
     def _fetch_youtube_captions(video_url: str) -> Optional[str]:
-        """Zero-dependency fallback using embedded player InnerTube + timedtext (no poToken required)."""
+        """Fallback caption fetcher via YouTube watch page & timedtext."""
         id_match = re.search(r"v=([a-zA-Z0-9_-]{11})", video_url)
         if not id_match:
             return None
         video_id = id_match.group(1)
 
-        # Method A: TVHTML5_SIMPLY_EMBEDDED_PLAYER (bypasses Android poToken check on cloud IPs)
         try:
-            api_url = "https://youtube.com"
-            payload = json.dumps(
-                {
-                    "context": {
-                        "client": {
-                            "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-                            "clientVersion": "2.0",
-                            "hl": "en",
-                            "gl": "US",
-                        },
-                        "thirdParty": {"embedUrl": "https://www.youtube.com/"},
-                    },
-                    "videoId": video_id,
-                }
-            ).encode("utf-8")
-
             req = urllib.request.Request(
-                api_url,
-                data=payload,
+                f"https://www.youtube.com/watch?v={video_id}&bpctr=9999999999&has_verified=1",
                 headers={
-                    "Content-Type": "application/json",
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                    "Accept-Language": "en-US,en;q=0.9",
+                    "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+999",
                 },
             )
             with urllib.request.urlopen(req, timeout=10) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                page_html = resp.read().decode("utf-8", errors="ignore")
 
-            tracks = (
-                data.get("captions", {})
-                .get("playerCaptionsTracklistRenderer", {})
-                .get("captionTracks", [])
-            )
-            if tracks:
+            match = re.search(r'"captionTracks":(\[.*?\])', page_html)
+            if match:
+                tracks = json.loads(match.group(1))
                 selected = next(
                     (t for t in tracks if t.get("languageCode", "").startswith("en")),
                     tracks[0],
@@ -102,46 +82,9 @@ class GeminiVideoService:
                     if transcript:
                         return transcript
         except Exception as exc:
-            logger.warning("Embedded player caption extraction failed: %s", exc)
-
-        # Method B: Direct timedtext endpoint fallback
-        for lang in ("en", "en-US", "en-GB"):
-            try:
-                tt_url = f"https://youtube.com{video_id}&lang={lang}"
-                with urllib.request.urlopen(tt_url, timeout=8) as resp:
-                    xml_data = resp.read().decode("utf-8", errors="ignore")
-                if "<text" in xml_data:
-                    root = ET.fromstring(xml_data)
-                    lines = [html.unescape(elem.text or "").strip() for elem in root.findall(".//text")]
-                    transcript = " ".join(line for line in lines if line)
-                    if transcript:
-                        return transcript
-            except Exception:
-                continue
+            logger.warning("Caption extraction failed: %s", exc)
 
         return None
-
-    def _call_gemini_video(self, model: str, video_url: str, user_prompt: str):
-        """Calls Gemini FileData with one automatic retry for transient YouTube edge fetch errors."""
-        last_exc = None
-        for attempt in range(2):
-            try:
-                return self.client.models.generate_content(
-                    model=model,
-                    contents=types.Content(
-                        parts=[
-                            types.Part(file_data=types.FileData(file_uri=video_url)),
-                            types.Part(text=user_prompt),
-                        ]
-                    ),
-                )
-            except Exception as exc:
-                last_exc = exc
-                if "Cannot fetch content from the provided URL" in str(exc) and attempt == 0:
-                    time.sleep(1.5)
-                    continue
-                raise
-        raise last_exc
 
     def analyze(
         self,
@@ -166,21 +109,28 @@ class GeminiVideoService:
             )
             source_mode = "Manual Transcript"
 
-        # Mode 2: YouTube URL (Direct Video with transient retry -> Embedded/Timedtext Caption Fallback)
+        # Mode 2: YouTube URL
         elif video_url:
             try:
-                response = self._call_gemini_video(model, video_url, user_prompt)
+                response = self.client.models.generate_content(
+                    model=model,
+                    contents=types.Content(
+                        parts=[
+                            types.Part(file_data=types.FileData(file_uri=video_url)),
+                            types.Part(text=user_prompt),
+                        ]
+                    ),
+                )
                 source_mode = "Direct Video Stream"
             except Exception as exc:
-                if "Cannot fetch content from the provided URL" not in str(exc):
-                    logger.exception("Gemini API call failed")
+                err_str = str(exc)
+                if "Cannot fetch content from the provided URL" not in err_str:
                     raise
 
-                logger.info("Direct video fetch failed for %s; attempting caption fallback.", video_url)
                 captions = self._fetch_youtube_captions(video_url)
                 if not captions:
                     raise VideoRestrictedError(
-                        "YouTube/creator blocked direct video ingestion and no public captions could be retrieved."
+                        f"Gemini API could not fetch `{video_url}` ({err_str}) and automated captions were unavailable."
                     ) from exc
 
                 response = self.client.models.generate_content(
