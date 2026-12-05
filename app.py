@@ -74,27 +74,25 @@ with st.sidebar:
 st.title("🎬 Gemini Video Intelligence")
 st.caption("Enterprise YouTube summarization, transcription, and structured reporting.")
 
-col_input, col_preview = st.columns([3, 2], gap="large")
+raw_url = st.text_input(
+    "YouTube URL or Video ID",
+    placeholder="https://www.youtube.com/watch?v=... or 11-character ID",
+)
 
-with col_input:
-    raw_url = st.text_input(
-        "YouTube URL or Video ID",
-        placeholder="https://youtube.com... or 11-character ID",
+with st.expander("📝 Fallback: Paste Transcript Manually (for restricted videos)"):
+    manual_transcript = st.text_area(
+        "Transcript Text",
+        height=140,
+        placeholder="Paste transcript here if both direct video fetching and caption extraction are unavailable...",
+        label_visibility="collapsed",
     )
 
-    with st.expander("📝 Fallback: Paste Transcript Manually (for restricted videos)"):
-        manual_transcript = st.text_area(
-            "Transcript Text",
-            height=140,
-            placeholder="Paste transcript here if both direct video fetching and caption extraction are unavailable...",
-            label_visibility="collapsed",
-        )
-
-    run_btn = st.button("🚀 Analyze Video", type="primary", use_container_width=True)
-
+run_btn = st.button("🚀 Analyze Video", type="primary", use_container_width=True)
 
 # --- Execution ---
 if run_btn:
+    video_id = extract_video_id(raw_url)
+
     if not api_key:
         st.error("Authentication required: Provide a Google Gemini API key in the sidebar.")
     elif not video_id and not manual_transcript.strip():
