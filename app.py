@@ -68,7 +68,7 @@ with st.sidebar:
         st.divider()
         st.subheader("🕘 Session History")
         for idx, item in enumerate(reversed(st.session_state.history[-5:]), 1):
-            st.caption(f"{idx}. **{item['task']}** — `{item['source']}`")
+            st.caption(f"{idx}. **{item['task']}** — `{item['source']}` ({item['mode']})")
 
 # --- Main Workspace ---
 st.title("🎬 Gemini Video Intelligence")
@@ -86,7 +86,7 @@ with col_input:
         manual_transcript = st.text_area(
             "Transcript Text",
             height=140,
-            placeholder="Paste transcript here if the video owner blocks external URL fetching...",
+            placeholder="Paste transcript here if both direct video fetching and caption extraction are unavailable...",
             label_visibility="collapsed",
         )
 
@@ -124,7 +124,13 @@ if run_btn:
                 st.session_state.result = analysis
                 st.session_state.last_source = source_label
                 st.session_state.last_task = task
-                st.session_state.history.append({"task": task, "source": video_id or "Transcript"})
+                st.session_state.history.append(
+                    {
+                        "task": task,
+                        "source": video_id or "Transcript",
+                        "mode": analysis.source_mode,
+                    }
+                )
             except VideoRestrictedError as vre:
                 st.error(
                     f"**Access Restricted:** {vre} "
@@ -138,11 +144,12 @@ if st.session_state.result:
     res = st.session_state.result
     st.divider()
 
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Model", res.model)
-    m2.metric("Latency", f"{res.latency_sec}s")
-    m3.metric("Input Tokens", f"{res.prompt_tokens:,}")
-    m4.metric("Output Tokens", f"{res.output_tokens:,}")
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric("Ingestion", res.source_mode)
+    m2.metric("Model", res.model)
+    m3.metric("Latency", f"{res.latency_sec}s")
+    m4.metric("Input Tokens", f"{res.prompt_tokens:,}")
+    m5.metric("Output Tokens", f"{res.output_tokens:,}")
 
     st.subheader(f"📋 {st.session_state.last_task}")
     st.markdown(res.text)
