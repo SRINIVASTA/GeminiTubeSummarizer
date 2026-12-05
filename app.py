@@ -1,37 +1,22 @@
 import streamlit as st
-import os
 import io
 from google import genai
 from google.genai import types
 from google.api_core import retry
 from docx import Document
 
+# 1. Must be the very first Streamlit command
+st.set_page_config(page_title="🎬 Gemini YouTube Summarizer", layout="wide")
+
 # --- Dark theme CSS + Centered Title ---
 st.markdown(
     """
     <style>
     /* Center the main title */
-    .css-1v3fvcr h1 {
+    h1 {
         text-align: center;
         color: #e0e0e0;
         margin-bottom: 40px;
-    }
-    /* Sidebar background & text */
-    .css-1d391kg {
-        background-color: #121212;
-        color: #ddd !important;
-    }
-    /* Sidebar labels and radio text */
-    label, .stRadio > label, .css-1x8cf1d {
-        color: #ddd !important;
-    }
-    /* Main area background */
-    .css-18e3th9 {
-        background-color: #121212;
-    }
-    /* Main text color */
-    .css-1d391kg, .css-18e3th9 {
-        color: #ddd;
     }
     /* Buttons */
     .stButton>button {
@@ -43,34 +28,40 @@ st.markdown(
         background-color: #555 !important;
         color: white !important;
     }
-    /* Streamlit markdown headings in sidebar */
-    .css-1aumxhk h4 {
-        color: #ddd !important;
-        margin-bottom: 5px;
-    }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-st.set_page_config(page_title="🎬 Gemini YouTube Summarizer", layout="wide")
 st.title("🎥 Gemini YouTube Video Summarizer")
 
-# Sidebar inputs with separated markdown labels for better emoji+text styling
+# Sidebar inputs with collapsed accessible labels
 with st.sidebar:
     st.header("Settings")
 
-    st.markdown("#### 🔑 Enter your Google API Key", unsafe_allow_html=True)
-    api_key = st.text_input("", type="password")
+    st.markdown("#### 🔑 Enter your Google API Key")
+    api_key = st.text_input(
+        "Google API Key",
+        type="password",
+        label_visibility="collapsed"
+    )
 
     if not api_key and "GOOGLE_API_KEY" in st.secrets:
         api_key = st.secrets["GOOGLE_API_KEY"]
 
-    st.markdown("#### 📺 Enter YouTube video URL", unsafe_allow_html=True)
-    youtube_url = st.text_input("", placeholder="e.g. https://youtube.com/shorts/aAznmTycQyM?feature=share")
+    st.markdown("#### 📺 Enter YouTube video URL")
+    youtube_url = st.text_input(
+        "YouTube video URL",
+        placeholder="e.g. https://youtube.com/shorts/aAznmTycQyM?feature=share",
+        label_visibility="collapsed"
+    )
 
-    st.markdown("#### 🤖 Choose what you want to do:", unsafe_allow_html=True)
-    task = st.radio("", ["Summary (3 sentences)", "Full transcription", "Main points", "Brief explanation"])
+    st.markdown("#### 🤖 Choose what you want to do:")
+    task = st.radio(
+        "Choose task",
+        ["Summary (3 sentences)", "Full transcription", "Main points", "Brief explanation"],
+        label_visibility="collapsed"
+    )
 
     st.caption("ℹ️ Example test URL: [https://youtube.com/shorts/aAznmTycQyM](https://youtube.com/shorts/aAznmTycQyM)")
 
@@ -91,8 +82,7 @@ def create_docx_file(text):
 
 # Main logic
 if api_key:
-    os.environ["GOOGLE_API_KEY"] = api_key
-    client = genai.Client()
+    client = genai.Client(api_key=api_key)
 
     # Retry logic for quota errors
     is_retriable = lambda e: (isinstance(e, genai.errors.APIError) and e.code in {429, 503})
@@ -117,7 +107,7 @@ if api_key:
 
                 try:
                     response = client.models.generate_content(
-                        model='models/gemini-2.0-flash',
+                        model='gemini-2.5-flash',
                         contents=types.Content(
                             parts=[
                                 types.Part(file_data=types.FileData(file_uri=youtube_url)),
