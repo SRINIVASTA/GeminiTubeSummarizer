@@ -1,5 +1,6 @@
 import streamlit as st
 import io
+import re
 from google import genai
 from google.genai import types
 from google.api_core import retry
@@ -49,10 +50,10 @@ with st.sidebar:
     if not api_key and "GOOGLE_API_KEY" in st.secrets:
         api_key = st.secrets["GOOGLE_API_KEY"]
 
-    st.markdown("#### 📺 Enter YouTube video URL")
+    st.markdown("#### 📺 Enter YouTube video URL or ID")
     youtube_url = st.text_input(
-        "YouTube video URL",
-        placeholder="e.g. https://youtube.com/shorts/aAznmTycQyM?feature=share",
+        "YouTube video URL or ID",
+        placeholder="e.g. https://youtube.com or aAznmTycQyM",
         label_visibility="collapsed"
     )
 
@@ -63,16 +64,24 @@ with st.sidebar:
         label_visibility="collapsed"
     )
 
-    st.caption("ℹ️ Example test URL: [https://youtube.com/shorts/aAznmTycQyM](https://youtube.com/shorts/aAznmTycQyM)")
+    st.caption("ℹ️ Example test URL: [https://youtube.com](https://youtube.com)")
 
 # Fetch button
 fetch = st.button("🚀 Fetch")
 
 # Helper functions
-def create_txt_file(text):
+def normalize_youtube_url(user_input: str) -> str:
+    """Converts bare video IDs, Shorts links, or youtu.be links into a standard watch URL."""
+    user_input = user_input.strip()
+    match = re.search(r'(?:v=|\/shorts\/|youtu\.be\/|^)([a-zA-Z0-9_-]{11})(?:[&?\/]|$)', user_input)
+    if match:
+        return f"https://youtube.com{match.group(1)}"
+    return user_input
+
+def create_txt_file(text: str) -> io.BytesIO:
     return io.BytesIO(text.encode('utf-8'))
 
-def create_docx_file(text):
+def create_docx_file(text: str) -> io.BytesIO:
     doc = Document()
     doc.add_paragraph(text)
     f = io.BytesIO()
@@ -93,8 +102,10 @@ if api_key:
 
     if fetch:
         if not youtube_url:
-            st.sidebar.warning("Please enter a YouTube URL.")
+            st.sidebar.warning("Please enter a YouTube URL or Video ID.")
         else:
+            clean_url = normalize_youtube_url(youtube_url)
+
             with st.spinner("Processing..."):
                 prompt_map = {
                     "Summary (3 sentences)": "Please summarize the video in 3 sentences.",
@@ -110,7 +121,7 @@ if api_key:
                         model='gemini-2.5-flash',
                         contents=types.Content(
                             parts=[
-                                types.Part(file_data=types.FileData(file_uri=youtube_url)),
+                                types.Part(file_data=types.FileData(file_uri=clean_url)),
                                 types.Part(text=user_prompt)
                             ]
                         )
@@ -125,18 +136,21 @@ if api_key:
                     txt_file = create_txt_file(text)
                     docx_file = create_docx_file(text)
 
-                    st.download_button(
-                        label="📄 Download as TXT",
-                        data=txt_file,
-                        file_name="output.txt",
-                        mime="text/plain"
-                    )
-                    st.download_button(
-                        label="📄 Download as DOCX",
-                        data=docx_file,
-                        file_name="output.docx",
-                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                    )
+                    col1, col2 = st.columns(2)
+                    with col1:
+                        st.download_button(
+                            label="📄 Download as TXT",
+                            data=txt_file,
+                            file_name="output.txt",
+                            mime="text/plain"
+                        )
+                    with col2:
+                        st.download_button(
+                            label="📄 Download as DOCX",
+                            data=docx_file,
+                            file_name="output.docx",
+                            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        )
 
                 except Exception as e:
                     st.error(f"❌ Error: {str(e)}")
