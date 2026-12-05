@@ -14,18 +14,10 @@ from google.api_core import retry
 logger = logging.getLogger(__name__)
 
 PROMPT_TEMPLATES = {
-    "Executive Summary (3 sentences)": (
-        "Provide a crisp, executive 3-sentence summary capturing the core thesis and conclusion of the video."
-    ),
-    "Key Takeaways & Action Items": (
-        "Extract the main points, key arguments, and actionable takeaways as structured bullet points."
-    ),
-    "Detailed Brief": (
-        "Provide a structured, comprehensive overview of the video including context, main topics, and conclusion."
-    ),
-    "Full Transcription": (
-        "Provide an accurate, clean, punctuated transcription of all spoken content in the video."
-    ),
+    "Executive Summary (3 sentences)": "Please summarize the video in 3 sentences.",
+    "Key Takeaways & Action Items": "What are the key points or takeaways from this video?",
+    "Detailed Brief": "Briefly explain what this video is about.",
+    "Full Transcription": "Provide a full transcription of the video.",
 }
 
 
@@ -47,9 +39,11 @@ class GeminiVideoService:
     def __init__(self, api_key: str):
         self.client = genai.Client(api_key=api_key)
 
-    @staticmethod
-    def _is_retriable(exc: Exception) -> bool:
-        return isinstance(exc, genai.errors.APIError) and exc.code in {429, 500, 503}
+        is_retriable = lambda e: (isinstance(e, genai.errors.APIError) and e.code in {429, 503})
+        if not hasattr(genai.models.Models.generate_content, "__wrapped__"):
+            genai.models.Models.generate_content = retry.Retry(predicate=is_retriable)(
+                genai.models.Models.generate_content
+            )
 
     @staticmethod
     def _fetch_youtube_captions(video_url: str) -> Optional[str]:
@@ -122,29 +116,30 @@ class GeminiVideoService:
         transcript_text: Optional[str] = None,
         custom_prompt: Optional[str] = None,
     ) -> AnalysisResult:
-        base_prompt = custom_prompt.strip() if custom_prompt and custom_prompt.strip() else PROMPT_TEMPLATES[task]
-        prompt = f"You are a media intelligence analyst. {base_prompt}"
-        start_time = time.perf_counter()
-
-        retrying_call = retry.Retry(predicate=self._is_retriable, initial=1.0, maximum=10.0)(
-            self.client.models.generate_content
+        user_prompt = (
+            custom_prompt.strip()
+            if custom_prompt and custom_prompt.strip()
+            else PROMPT_TEMPLATES.get(task, "Please summarize the video.")
         )
+        start_time = time.perf_counter()
 
         # Mode 1: Manual transcript provided
         if transcript_text and transcript_text.strip():
-            contents = f"{prompt}\n\n--- SOURCE TRANSCRIPT ---\n{transcript_text.strip()}"
-            response = retrying_call(model=model, contents=contents)
+            response = self.client.models.generate_content(
+                model=model,
+                contents=f"{user_prompt}\n\nTranscript:\n{transcript_text.strip()}",
+            )
             source_mode = "Manual Transcript"
 
-        # Mode 2: YouTube URL (Direct Video -> InnerTube Caption Fallback)
+        # Mode 2: YouTube URL (Exact call from working app.py + InnerTube fallback)
         elif video_url:
             try:
-                response = retrying_call(
+                response = self.client.models.generate_content(
                     model=model,
                     contents=types.Content(
                         parts=[
                             types.Part(file_data=types.FileData(file_uri=video_url)),
-                            types.Part(text=prompt),
+                            types.Part(text=user_prompt),
                         ]
                     ),
                 )
@@ -161,9 +156,9 @@ class GeminiVideoService:
                         "YouTube/creator blocked direct video ingestion and no public captions could be retrieved."
                     ) from exc
 
-                response = retrying_call(
+                response = self.client.models.generate_content(
                     model=model,
-                    contents=f"{prompt}\n\n--- VIDEO CAPTIONS ---\n{captions}",
+                    contents=f"{user_prompt}\n\nTranscript:\n{captions}",
                 )
                 source_mode = "Caption Fallback"
         else:
