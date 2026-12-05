@@ -153,6 +153,12 @@ if api_key:
                         )
 
                 except Exception as e:
-                    st.error(f"❌ Error: {str(e)}")
-else:
-    st.sidebar.warning("⚠️ Please enter your Google API key to continue.")
+                    err_msg = str(e)
+                    if "Cannot fetch content from the provided URL" in err_msg:
+                        st.error(
+                            "❌ Gemini could not access this YouTube video. "
+                            "The creator may have restricted external access/embedding, "
+                            "or the video is private, age-restricted, or too long for your API tier."
+                        )
+                    else:
+                        st.error(f"❌ Error: {err_msg}")
