@@ -33,6 +33,7 @@ SYSTEM_INSTRUCTION = (
     "objective outputs grounded strictly in the provided video or transcript content."
 )
 
+
 @dataclass
 class AnalysisResult:
     text: str
@@ -42,8 +43,10 @@ class AnalysisResult:
     output_tokens: int
     source_mode: str = "Direct Video Stream"
 
+
 class VideoRestrictedError(Exception):
     """Raised when both direct video ingestion and automated caption extraction fail."""
+
 
 class GeminiVideoService:
     def __init__(self, api_key: str):
@@ -55,27 +58,51 @@ class GeminiVideoService:
 
     @staticmethod
     def _fetch_youtube_captions(video_url: str) -> Optional[str]:
-        """Zero-dependency fallback to extract public captions directly from YouTube's watch page."""
+        """Zero-dependency fallback using YouTube's InnerTube player endpoint (works on cloud IPs)."""
         try:
+            id_match = re.search(r"v=([a-zA-Z0-9_-]{11})", video_url)
+            if not id_match:
+                return None
+            video_id = id_match.group(1)
+
+            api_url = "https://youtube.com"
+            payload = json.dumps(
+                {
+                    "context": {
+                        "client": {
+                            "clientName": "ANDROID",
+                            "clientVersion": "19.09.37",
+                            "androidSdkVersion": 30,
+                            "hl": "en",
+                            "gl": "US",
+                        }
+                    },
+                    "videoId": video_id,
+                }
+            ).encode("utf-8")
+
             req = urllib.request.Request(
-                video_url,
-                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+                api_url,
+                data=payload,
+                headers={
+                    "Content-Type": "application/json",
+                    "User-Agent": "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip",
+                },
             )
             with urllib.request.urlopen(req, timeout=10) as resp:
-                page_html = resp.read().decode("utf-8", errors="ignore")
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
 
-            match = re.search(r'"captionTracks":(\[.*?\])', page_html)
-            if not match:
-                return None
-
-            tracks = json.loads(match.group(1))
+            tracks = (
+                data.get("captions", {})
+                .get("playerCaptionsTracklistRenderer", {})
+                .get("captionTracks", [])
+            )
             if not tracks:
                 return None
 
-            # Prefer English track if available, otherwise take the first available track
             selected = next(
                 (t for t in tracks if t.get("languageCode", "").startswith("en")),
-                tracks[0]
+                tracks[0],
             )
             base_url = selected.get("baseUrl")
             if not base_url:
@@ -89,7 +116,7 @@ class GeminiVideoService:
             transcript = " ".join(line for line in lines if line)
             return transcript if transcript else None
         except Exception as cap_exc:
-            logger.warning("Fallback caption extraction failed: %s", cap_exc)
+            logger.warning("InnerTube caption extraction failed: %s", cap_exc)
             return None
 
     def analyze(
@@ -117,7 +144,7 @@ class GeminiVideoService:
             )
             source_mode = "Manual Transcript"
 
-        # Mode 2: YouTube URL (Direct Video -> Automatic Caption Fallback)
+        # Mode 2: YouTube URL (Direct Video -> InnerTube Caption Fallback)
         elif video_url:
             try:
                 response = retrying_call(
@@ -136,7 +163,7 @@ class GeminiVideoService:
                     logger.exception("Gemini API call failed")
                     raise
 
-                logger.info("Direct video fetch blocked for %s; attempting caption fallback.", video_url)
+                logger.info("Direct video fetch blocked for %s; attempting InnerTube caption fallback.", video_url)
                 captions = self._fetch_youtube_captions(video_url)
                 if not captions:
                     raise VideoRestrictedError(
