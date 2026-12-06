@@ -19,6 +19,11 @@ def chunk_transcript_segments(
     if not segments:
         return []
 
+    total_duration = segments[-1]["start"] - segments[0]["start"]
+    if total_duration < 120.0:
+        window_sec = 15.0
+        overlap_sec = 3.0
+
     chunks: List[Document] = []
     i = 0
     n = len(segments)
