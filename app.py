@@ -209,6 +209,8 @@ with tab_rag:
 
         if st.session_state.all_chunks:
             with st.expander(f"📄 View All {len(st.session_state.all_chunks)} Timestamped Chunks"):
+                render_keyword_chart(st.session_state.all_chunks)
+                st.divider()
                 for idx, doc in enumerate(st.session_state.all_chunks, 1):
                     st.markdown(
                         f"**{idx}. [▶ {doc.metadata['timestamp']}]({doc.metadata['url']})** — {doc.page_content}"
