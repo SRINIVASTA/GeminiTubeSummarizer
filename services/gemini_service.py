@@ -35,14 +35,44 @@ class VideoRestrictedError(Exception):
     """Raised when both direct video ingestion and automated caption extraction fail."""
 
 
-def fetch_timestamped_captions(video_id: str) -> List[Dict[str, Any]]:
+def _gemini_timestamped_fallback(video_id: str, api_key: str) -> List[Dict[str, Any]]:
+    """Uses Gemini 2.5 Flash multimodal video understanding when public captions don't exist."""
+    client = genai.Client(api_key=api_key.strip())
+    watch_url = f"https://youtube.com{video_id}"
+    prompt = (
+        "Transcribe the spoken dialogue and key visual events in this video with exact timestamps. "
+        "Format EVERY line strictly as: [MM:SS] text\n"
+        "Example:\n"
+        "[00:00] Introduction to the topic.\n"
+        "[00:15] Demonstration of the main feature."
+    )
+    response = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=types.Content(
+            parts=[
+                types.Part(file_data=types.FileData(file_uri=watch_url)),
+                types.Part(text=prompt),
+            ]
+        ),
+    )
+    segments: List[Dict[str, Any]] = []
+    for line in (response.text or "").splitlines():
+        m = re.match(r"^\[(\d{1,2}):(\d{2})(?::(\d{2}))?\]\s*(.+)$", line.strip())
+        if m:
+            if m.group(3) is not None:
+                start_sec = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+            else:
+                start_sec = int(m.group(1)) * 60 + int(m.group(2))
+            segments.append({"text": m.group(4).strip(), "start": float(start_sec), "duration": 5.0})
+    return segments
+def fetch_timestamped_captions(video_id: str, api_key: Optional[str] = None) -> List[Dict[str, Any]]:
     """
-    Zero-dependency timestamped caption fetcher using YouTube InnerTube API & watch page XML.
-    Requires NO YouTube Data API and NO youtube-transcript-api library.
+    Zero-dependency timestamped caption fetcher using YouTube InnerTube API & watch page XML,
+    with automatic Gemini 2.5 multimodal fallback for captionless videos/Shorts.
     """
     tracks = []
 
-    # 1. Try YouTube InnerTube Player API (bypasses Streamlit Cloud consent walls)
+    # 1. Try YouTube InnerTube Player API
     try:
         innertube_url = "https://youtube.com"
         payload = json.dumps(
@@ -96,44 +126,46 @@ def fetch_timestamped_captions(video_id: str) -> List[Dict[str, Any]]:
         except Exception as exc:
             logger.warning("Watch page HTML scrape failed for %s: %s", video_id, exc)
 
-    if not tracks:
-        raise VideoRestrictedError(f"No public caption tracks found for video `{video_id}`.")
+    # 3. Parse public XML caption track if found
+    if tracks:
+        selected = next(
+            (t for t in tracks if t.get("languageCode", "").startswith("en") and t.get("kind") != "asr"),
+            next((t for t in tracks if t.get("languageCode", "").startswith("en")), tracks[0]),
+        )
+        base_url = selected.get("baseUrl")
+        if base_url:
+            try:
+                with urllib.request.urlopen(base_url, timeout=10) as cap_resp:
+                    raw_data = cap_resp.read().decode("utf-8", errors="ignore")
 
-    # Prefer manual English captions, then auto-generated English, then first available track
-    selected = next(
-        (t for t in tracks if t.get("languageCode", "").startswith("en") and t.get("kind") != "asr"),
-        next((t for t in tracks if t.get("languageCode", "").startswith("en")), tracks[0]),
-    )
+                segments: List[Dict[str, Any]] = []
+                root = ET.fromstring(raw_data)
+                for elem in root.findall(".//text"):
+                    clean_text = html.unescape("".join(elem.itertext())).replace("\n", " ").strip()
+                    if clean_text:
+                        segments.append(
+                            {
+                                "text": clean_text,
+                                "start": float(elem.attrib.get("start", 0.0)),
+                                "duration": float(elem.attrib.get("dur", 0.0)),
+                            }
+                        )
+                if segments:
+                    return segments
+            except Exception as exc:
+                logger.warning("Failed to parse XML captions for %s: %s", video_id, exc)
 
-    base_url = selected.get("baseUrl")
-    if not base_url:
-        raise VideoRestrictedError(f"Caption track URL missing for video `{video_id}`.")
+    # 4. Multimodal Gemini fallback when a video/Short has NO public captions
+    if api_key:
+        try:
+            logger.info("No public captions for %s; falling back to Gemini multimodal transcription.", video_id)
+            gemini_segments = _gemini_timestamped_fallback(video_id, api_key)
+            if gemini_segments:
+                return gemini_segments
+        except Exception as exc:
+            logger.warning("Gemini multimodal fallback failed for %s: %s", video_id, exc)
 
-    try:
-        with urllib.request.urlopen(base_url, timeout=10) as cap_resp:
-            raw_data = cap_resp.read().decode("utf-8", errors="ignore")
-
-        segments: List[Dict[str, Any]] = []
-        root = ET.fromstring(raw_data)
-        for elem in root.findall(".//text"):
-            clean_text = html.unescape("".join(elem.itertext())).replace("\n", " ").strip()
-            if clean_text:
-                segments.append(
-                    {
-                        "text": clean_text,
-                        "start": float(elem.attrib.get("start", 0.0)),
-                        "duration": float(elem.attrib.get("dur", 0.0)),
-                    }
-                )
-
-        if not segments:
-            raise VideoRestrictedError(f"Extracted caption XML was empty for video `{video_id}`.")
-
-        return segments
-    except VideoRestrictedError:
-        raise
-    except Exception as exc:
-        raise VideoRestrictedError(f"Failed to parse captions for `{video_id}`: {exc}") from exc
+    raise VideoRestrictedError(f"No public captions or spoken dialogue found for video `{video_id}`.")
 
 
 class GeminiVideoService:
