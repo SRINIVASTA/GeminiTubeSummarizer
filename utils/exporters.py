@@ -1,16 +1,21 @@
 import io
 from datetime import datetime, timezone
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Any
 from docx import Document
 
-def _format_chunks_section(chunks: Optional[List[Dict]]) -> str:
+def _format_chunks_section(chunks: Optional[List[Any]]) -> str:
     if not chunks:
         return ""
-    lines = ["\n" + "=" * 40, f"KNOWLEDGE BASE CHUNKS ({len(chunks)} Total)", "=" * 40 + "\n"]
-    for i, c in enumerate(chunks, start=1):
-        vid = c.get("video_id", "")
-        ts = c.get("timestamp", "0:00")
-        text = c.get("text", "").strip()
+    lines = [
+        "\n" + "=" * 40,
+        f"KNOWLEDGE BASE CHUNKS ({len(chunks)} Total)",
+        "=" * 40,
+    ]
+    for i, doc in enumerate(chunks, start=1):
+        meta = getattr(doc, "metadata", {}) or {}
+        vid = meta.get("video_id", "")
+        ts = meta.get("timestamp", "0:00")
+        text = getattr(doc, "page_content", str(doc)).strip()
         lines.append(f"{i}. [{vid} | {ts}] {text}")
     return "\n\n".join(lines) + "\n"
 
@@ -25,10 +30,14 @@ def clean_chat_history(messages: List[Dict]) -> str:
             if "I couldn't find that in this video." in reply.get("content", ""):
                 i += 2
                 continue
-            cleaned_blocks.append(f"USER:\n{msg['content'].strip()}\n\nASSISTANT:\n{reply['content'].strip()}")
+            cleaned_blocks.append(
+                f"USER:\n{msg['content'].strip()}\n\nASSISTANT:\n{reply['content'].strip()}"
+            )
             i += 2
         else:
-            cleaned_blocks.append(f"{msg.get('role', 'INFO').upper()}:\n{msg.get('content', '').strip()}")
+            cleaned_blocks.append(
+                f"{msg.get('role', 'INFO').upper()}:\n{msg.get('content', '').strip()}"
+            )
             i += 1
     return "\n\n".join(cleaned_blocks)
 
@@ -36,7 +45,7 @@ def generate_txt_report(
     task: str,
     source: str,
     content: str,
-    chunks: Optional[List[Dict]] = None,
+    chunks: Optional[List[Any]] = None,
 ) -> io.BytesIO:
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     chunks_appendix = _format_chunks_section(chunks)
@@ -56,7 +65,7 @@ def generate_docx_report(
     task: str,
     source: str,
     content: str,
-    chunks: Optional[List[Dict]] = None,
+    chunks: Optional[List[Any]] = None,
 ) -> io.BytesIO:
     doc = Document()
     doc.add_heading("Video Intelligence Report", level=1)
@@ -74,10 +83,14 @@ def generate_docx_report(
 
     if chunks:
         doc.add_heading(f"Knowledge Base Chunks ({len(chunks)} Total)", level=2)
-        for i, c in enumerate(chunks, start=1):
+        for i, chunk_doc in enumerate(chunks, start=1):
+            meta_info = getattr(chunk_doc, "metadata", {}) or {}
+            vid = meta_info.get("video_id", "")
+            ts = meta_info.get("timestamp", "0:00")
+            text = getattr(chunk_doc, "page_content", str(chunk_doc)).strip()
             p = doc.add_paragraph()
-            p.add_run(f"{i}. [{c.get('video_id', '')} | {c.get('timestamp', '0:00')}] ").bold = True
-            p.add_run(c.get("text", "").strip())
+            p.add_run(f"{i}. [{vid} | {ts}] ").bold = True
+            p.add_run(text)
 
     buffer = io.BytesIO()
     doc.save(buffer)
