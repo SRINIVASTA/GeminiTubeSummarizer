@@ -30,7 +30,7 @@ class YouTubeRAGService:
         self.embeddings = HuggingFaceEmbeddings(model_name="BAAI/bge-small-en-v1.5")
         self.vectorstore = FAISS.from_documents(documents, self.embeddings)
         self.bm25 = BM25Retriever.from_documents(documents)
-        self.bm25.k = 8
+        self.bm25.k = 10
         self.reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
 
     def _reciprocal_rank_fusion(self, lists: List[List[Document]], k: int = 60) -> List[Document]:
@@ -46,14 +46,22 @@ class YouTubeRAGService:
 
     def _is_broad_summary_request(self, text: str) -> bool:
         triggers = (
-            "one by one", "step by step", "step-by-step", "summarize",
-            "summary", "overview", "key points", "takeaways", "all points",
-            "explain everything", "what is this video about"
+            "one by one",
+            "step by step",
+            "step-by-step",
+            "summarize",
+            "summary",
+            "overview",
+            "key points",
+            "takeaways",
+            "all points",
+            "explain everything",
+            "what is this video about",
         )
         lowered = text.lower()
         return any(t in lowered for t in triggers)
 
-    def _get_overview_chunks(self, count: int = 5) -> List[Document]:
+    def _get_overview_chunks(self, count: int = 6) -> List[Document]:
         """Evenly samples chunks across the video for broad summary/step-by-step queries."""
         total = len(self.documents)
         if total <= count:
@@ -62,7 +70,6 @@ class YouTubeRAGService:
         return [self.documents[i] for i in range(0, total, step)][:count]
 
     def rewrite_query(self, question: str, chat_history: List[Dict[str, str]]) -> str:
-        # Grab a tiny sample from the opening chunk so even Turn 1 vague queries have topic context
         opening_context = self.documents[0].page_content[:250] if self.documents else ""
         history_str = (
             "\n".join(f"{m['role']}: {m['content']}" for m in chat_history[-4:])
@@ -73,8 +80,8 @@ class YouTubeRAGService:
         prompt = (
             "Rewrite the user's message into a clear, keyword-rich standalone search query "
             "for retrieving transcript segments from a YouTube video. "
-            "If the user asks a vague follow-up (like 'give one by one' or 'explain more'), "
-            "resolve it using the chat history or video opening snippet. "
+            "If the user asks a follow-up (like 'what other examples were mentioned?' or 'give one by one'), "
+            "expand it with specific topic keywords from the chat history or video opening snippet. "
             "Return ONLY the rewritten search query.\n\n"
             f"Video Opening Snippet:\n{opening_context}\n\n"
             f"Chat History:\n{history_str}\n\n"
@@ -87,10 +94,10 @@ class YouTubeRAGService:
         )
         return (response.text or question).strip()
 
-    def retrieve_and_rerank(self, query: str, top_k: int = 4) -> Tuple[List[Document], float]:
-        faiss_docs = self.vectorstore.similarity_search(query, k=8)
+    def retrieve_and_rerank(self, query: str, top_k: int = 6) -> Tuple[List[Document], float]:
+        faiss_docs = self.vectorstore.similarity_search(query, k=10)
         bm25_docs = self.bm25.invoke(query)
-        fused_docs = self._reciprocal_rank_fusion([faiss_docs, bm25_docs])[:10]
+        fused_docs = self._reciprocal_rank_fusion([faiss_docs, bm25_docs])[:12]
 
         if not fused_docs:
             return [], -99.0
@@ -106,16 +113,15 @@ class YouTubeRAGService:
     def ask(self, question: str, chat_history: List[Dict[str, str]]) -> Dict[str, Any]:
         start_time = time.perf_counter()
         standalone_query = self.rewrite_query(question, chat_history)
-        top_docs, best_score = self.retrieve_and_rerank(standalone_query)
+        top_docs, best_score = self.retrieve_and_rerank(standalone_query, top_k=6)
 
-        # Fallback for broad "one by one" / "summarize" queries where cross-encoder scores dip
-        if (not top_docs or best_score < -2.0) and (
+        if (not top_docs or best_score < -6.5) and (
             self._is_broad_summary_request(question) or self._is_broad_summary_request(standalone_query)
         ):
-            top_docs = self._get_overview_chunks(count=5)
+            top_docs = self._get_overview_chunks(count=6)
             best_score = 0.0
 
-        if not top_docs or best_score < -2.0:
+        if not top_docs or best_score < -6.5:
             return {
                 "answer": "I couldn't find that in this video.",
                 "sources": [],
@@ -153,7 +159,6 @@ class YouTubeRAGService:
 
         answer_text = response.text or "I couldn't find that in this video."
 
-        # Filter footer sources so only timestamps actually cited in the answer appear in "Jump to moment"
         cited_sources = [
             d.metadata for d in top_docs if d.metadata["timestamp"] in answer_text
         ]
