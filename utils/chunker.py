@@ -34,7 +34,7 @@ def chunk_transcript_segments(
             j += 1
 
         ts_label = format_timestamp(start_time)
-        watch_link = f"https://youtube.com{video_id}&t={int(start_time)}s"
+        watch_link = f"https://www.youtube.com/watch?v={video_id}&t={int(start_time)}s"
         chunk_text = f"[{video_id} | ▶ {ts_label}] " + " ".join(texts)
 
         chunks.append(
