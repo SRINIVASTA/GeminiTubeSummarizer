@@ -6,7 +6,7 @@ import logging
 import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, List, Dict, Any
 from google import genai
 from google.genai import types
 from google.api_core import retry
@@ -35,6 +35,65 @@ class VideoRestrictedError(Exception):
     """Raised when both direct video ingestion and automated caption extraction fail."""
 
 
+def fetch_timestamped_captions(video_id: str) -> List[Dict[str, Any]]:
+    """
+    Zero-dependency timestamped caption fetcher using YouTube watch page & timedtext XML.
+    Requires NO YouTube Data API and NO youtube-transcript-api library.
+    """
+    try:
+        req = urllib.request.Request(
+            f"https://youtube.com{video_id}&bpctr=9999999999&has_verified=1",
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Accept-Language": "en-US,en;q=0.9",
+                "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+999",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            page_html = resp.read().decode("utf-8", errors="ignore")
+
+        match = re.search(r'"captionTracks":(\[.*?\])', page_html)
+        if not match:
+            raise VideoRestrictedError(f"No public caption tracks found for video `{video_id}`.")
+
+        tracks = json.loads(match.group(1))
+        selected = next(
+            (t for t in tracks if t.get("languageCode", "").startswith("en") and t.get("kind") != "asr"),
+            next((t for t in tracks if t.get("languageCode", "").startswith("en")), tracks[0]),
+        )
+
+        base_url = selected.get("baseUrl")
+        if not base_url:
+            raise VideoRestrictedError(f"Caption track URL missing for video `{video_id}`.")
+
+        with urllib.request.urlopen(base_url, timeout=10) as cap_resp:
+            raw_data = cap_resp.read().decode("utf-8", errors="ignore")
+
+        segments: List[Dict[str, Any]] = []
+        root = ET.fromstring(raw_data)
+        for elem in root.findall(".//text"):
+            clean_text = html.unescape("".join(elem.itertext())).replace("\n", " ").strip()
+            if clean_text:
+                segments.append(
+                    {
+                        "text": clean_text,
+                        "start": float(elem.attrib.get("start", 0.0)),
+                        "duration": float(elem.attrib.get("dur", 0.0)),
+                    }
+                )
+
+        if not segments:
+            raise VideoRestrictedError(f"Extracted caption XML was empty for video `{video_id}`.")
+
+        return segments
+
+    except VideoRestrictedError:
+        raise
+    except Exception as exc:
+        logger.warning("Zero-dependency caption extraction failed for %s: %s", video_id, exc)
+        raise VideoRestrictedError(f"Failed to fetch captions for `{video_id}`: {exc}") from exc
+
+
 class GeminiVideoService:
     def __init__(self, api_key: str):
         self.client = genai.Client(api_key=api_key.strip())
@@ -47,44 +106,16 @@ class GeminiVideoService:
 
     @staticmethod
     def _fetch_youtube_captions(video_url: str) -> Optional[str]:
-        """Fallback caption fetcher via YouTube watch page & timedtext."""
+        """Fallback flat-text caption fetcher for single-shot summarization."""
         id_match = re.search(r"v=([a-zA-Z0-9_-]{11})", video_url)
         if not id_match:
             return None
-        video_id = id_match.group(1)
-
         try:
-            req = urllib.request.Request(
-                f"https://www.youtube.com/watch?v={video_id}&bpctr=9999999999&has_verified=1",
-                headers={
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                    "Accept-Language": "en-US,en;q=0.9",
-                    "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+999",
-                },
-            )
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                page_html = resp.read().decode("utf-8", errors="ignore")
-
-            match = re.search(r'"captionTracks":(\[.*?\])', page_html)
-            if match:
-                tracks = json.loads(match.group(1))
-                selected = next(
-                    (t for t in tracks if t.get("languageCode", "").startswith("en")),
-                    tracks[0],
-                )
-                base_url = selected.get("baseUrl")
-                if base_url:
-                    with urllib.request.urlopen(base_url, timeout=10) as cap_resp:
-                        xml_data = cap_resp.read().decode("utf-8", errors="ignore")
-                    root = ET.fromstring(xml_data)
-                    lines = [html.unescape(elem.text or "").strip() for elem in root.findall(".//text")]
-                    transcript = " ".join(line for line in lines if line)
-                    if transcript:
-                        return transcript
+            segments = fetch_timestamped_captions(id_match.group(1))
+            return " ".join(seg["text"] for seg in segments)
         except Exception as exc:
             logger.warning("Caption extraction failed: %s", exc)
-
-        return None
+            return None
 
     def analyze(
         self,
@@ -101,7 +132,6 @@ class GeminiVideoService:
         )
         start_time = time.perf_counter()
 
-        # Mode 1: Manual transcript provided
         if transcript_text and transcript_text.strip():
             response = self.client.models.generate_content(
                 model=model,
@@ -109,7 +139,6 @@ class GeminiVideoService:
             )
             source_mode = "Manual Transcript"
 
-        # Mode 2: YouTube URL
         elif video_url:
             try:
                 response = self.client.models.generate_content(
