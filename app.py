@@ -7,10 +7,14 @@ import matplotlib.pyplot as plt
 import streamlit as st
 from wordcloud import WordCloud
 
-from services.gemini_service import GeminiYouTubeService
+from services.gemini_service import (
+    GeminiVideoService,
+    VideoRestrictedError,
+    fetch_timestamped_captions,
+)
 from services.rag_service import YouTubeRAGService
 from utils.validators import extract_video_id, extract_multiple_video_ids, build_youtube_url
-from utils.chunker import fetch_timestamped_captions, chunk_transcript_segments
+from utils.chunker import chunk_transcript_segments
 from utils.exporters import (
     generate_txt_report,
     generate_docx_report,
@@ -30,7 +34,6 @@ STOP_WORDS = {
     "you", "have", "they", "one", "just", "here", "also", "going", "very", "really"
 }
 
-
 def _create_youtube_mask(width: int = 800, height: int = 450) -> np.ndarray:
     """Creates a black-and-white outline mask shaped like a rounded YouTube screen."""
     mask = np.full((height, width), 255, dtype=np.uint8)
@@ -41,7 +44,6 @@ def _create_youtube_mask(width: int = 800, height: int = 450) -> np.ndarray:
     inside = ((np.abs(x - cx) / rx) ** 4 + (np.abs(y - cy) / ry) ** 4) <= 1.0
     mask[inside] = 0
     return mask
-
 
 def render_keyword_chart(chunks):
     all_text = " ".join(
@@ -90,7 +92,6 @@ def render_keyword_chart(chunks):
 
     st.image(buf, use_container_width=True)
 
-
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -116,7 +117,6 @@ for key, default in {
     if key not in st.session_state:
         st.session_state[key] = default
 
-
 # --- Cached Single-Video Summary Execution (TTL = 1 hour) ---
 @st.cache_data(ttl=3600, show_spinner=False)
 def run_cached_analysis(
@@ -127,13 +127,25 @@ def run_cached_analysis(
     custom_prompt: str,
     manual_transcript: str,
 ):
-    service = GeminiYouTubeService(gemini_api_key=api_key, model_name=model_name)
-    return service.analyze_video(
-        video_id=video_id,
-        mode=mode,
+    service = GeminiVideoService(api_key=api_key)
+    video_url = build_youtube_url(video_id) if video_id != "manual_transcript" else None
+    res = service.analyze(
+        task=mode,
+        model=model_name,
+        video_url=video_url,
+        transcript_text=manual_transcript,
         custom_prompt=custom_prompt,
-        manual_transcript=manual_transcript,
     )
+    return {
+        "video_id": video_id,
+        "mode": mode,
+        "text": res.text,
+        "model": res.model,
+        "latency_sec": res.latency_sec,
+        "prompt_tokens": res.prompt_tokens,
+        "output_tokens": res.output_tokens,
+        "ingestion_mode": res.source_mode,
+    }
 # --- Sidebar Configuration ---
 with st.sidebar:
     st.header("⚙️ Configuration")
@@ -220,9 +232,13 @@ with tab_rag:
                     with st.status("Ingesting transcripts & building FAISS + BM25 index...", expanded=True) as status:
                         for vid in video_ids:
                             st.write(f"Fetching zero-dependency captions for `{vid}`...")
-                            segments = fetch_timestamped_captions(vid, api_key=api_key)
+                            try:
+                                segments = fetch_timestamped_captions(vid, api_key=api_key)
+                            except VideoRestrictedError as err:
+                                st.warning(f"⚠️ {err}")
+                                continue
                             if not segments:
-                                st.warning(f"⚠️ Could not extract captions for `{vid}` (captions may be disabled).")
+                                st.warning(f"⚠️ Could not extract captions for `{vid}`.")
                                 continue
                             docs = chunk_transcript_segments(vid, segments)
                             all_docs.extend(docs)
@@ -407,6 +423,8 @@ with tab_summary:
                                 "ingestion": res["ingestion_mode"],
                             }
                         )
+                    except VideoRestrictedError as err:
+                        st.error(f"Restricted Video: {err}")
                     except Exception as exc:
                         st.error(f"Analysis failed: {exc}")
 
