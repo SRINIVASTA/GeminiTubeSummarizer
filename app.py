@@ -21,8 +21,9 @@ from utils.exporters import (
 )
 import io
 import re
-from collections import Counter
+import numpy as np
 import matplotlib.pyplot as plt
+from wordcloud import WordCloud
 
 STOP_WORDS = {
     "the", "and", "to", "of", "a", "in", "that", "is", "it", "for", "on", "with",
@@ -36,6 +37,21 @@ STOP_WORDS = {
     "you", "have", "they", "one", "just", "here", "also", "going", "very", "really"
 }
 
+def _create_youtube_mask(width: int = 800, height: int = 450) -> np.ndarray:
+    """Creates a black-and-white outline mask shaped like a rounded YouTube screen."""
+    mask = np.full((height, width), 255, dtype=np.uint8)  # 255 = white (ignored)
+    y, x = np.ogrid[:height, :width]
+    
+    # Create a rounded rectangle / pill shape in the center (0 = black = filled with words)
+    pad_x, pad_y = 60, 40
+    rx, ry = (width - 2 * pad_x) / 2, (height - 2 * pad_y) / 2
+    cx, cy = width / 2, height / 2
+    
+    # Superellipse formula (n=4 gives a sleek YouTube-style rounded rectangle)
+    inside = ((np.abs(x - cx) / rx) ** 4 + (np.abs(y - cy) / ry) ** 4) <= 1.0
+    mask[inside] = 0
+    return mask
+
 def render_keyword_chart(chunks):
     all_text = " ".join(
         re.sub(r"\[.*?\]", "", doc.page_content).lower() for doc in chunks
@@ -43,51 +59,37 @@ def render_keyword_chart(chunks):
     words = [
         w for w in re.findall(r"\b[a-z]{4,}\b", all_text) if w not in STOP_WORDS
     ]
-    top_words = Counter(words).most_common(10)
-    if not top_words:
+    if not words:
         return
 
-    # Reverse order so highest count appears at the top of the horizontal bar chart
-    labels = [w[0].capitalize() for w in reversed(top_words)]
-    counts = [w[1] for w in reversed(top_words)]
+    clean_corpus = " ".join(words)
+    mask = _create_youtube_mask()
 
-    fig, ax = plt.subplots(figsize=(8, 3.6), dpi=150)
-    fig.patch.set_alpha(0.0)  # Transparent outer background for dark/light mode
-    ax.set_facecolor("#0E1117")
+    wc = WordCloud(
+        width=800,
+        height=450,
+        background_color="#0E1117",
+        mask=mask,
+        colormap="cool",          # Vibrant cyan-to-purple gradient on dark theme
+        contour_width=2,
+        contour_color="#FF4B4B",  # Streamlit / YouTube accent red outline
+        max_words=60,
+        prefer_horizontal=0.85,
+        random_state=42,
+    ).generate(clean_corpus)
 
-    bars = ax.barh(labels, counts, color="#4F8BF9", height=0.6, edgecolor="none")
-
-    # Add exact count numbers at the end of each bar
-    for bar in bars:
-        width = bar.get_width()
-        ax.text(
-            width + 0.15,
-            bar.get_y() + bar.get_height() / 2,
-            f"{int(width)}",
-            va="center",
-            ha="left",
-            color="#FAFAFA",
-            fontsize=9,
-            fontweight="bold",
-        )
-
+    fig, ax = plt.subplots(figsize=(8, 4.2), dpi=150)
+    fig.patch.set_alpha(0.0)
+    ax.imshow(wc, interpolation="bilinear")
+    ax.axis("off")
     ax.set_title(
-        "Top 10 Video Keywords (Suggested Search Terms)",
+        "☁️ Video Topic Word Cloud (Suggested Search Terms)",
         color="#FAFAFA",
         fontsize=11,
         fontweight="bold",
-        pad=10,
+        pad=8,
         loc="left",
     )
-    ax.tick_params(axis="y", colors="#E0E0E0", labelsize=9.5)
-    ax.tick_params(axis="x", colors="#888888", labelsize=8)
-    ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
-    ax.set_xlim(0, max(counts) * 1.15)
-
-    for spine in ["top", "right"]:
-        ax.spines[spine].set_visible(False)
-    for spine in ["bottom", "left"]:
-        ax.spines[spine].set_color("#333333")
 
     plt.tight_layout()
     buf = io.BytesIO()
