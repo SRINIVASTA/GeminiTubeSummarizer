@@ -13,7 +13,10 @@ from services.gemini_service import (
     fetch_timestamped_captions,
 )
 from services.rag_service import YouTubeRAGService
-from utils.validators import extract_video_id, extract_multiple_video_ids, build_youtube_url
+from utils.validators import extract_video_id, extract_multiple_video_ids
+
+def build_youtube_url(video_id: str) -> str:
+    return f"https://youtube.com{video_id}"
 from utils.chunker import chunk_transcript_segments
 from utils.exporters import (
     generate_txt_report,
