@@ -110,6 +110,15 @@ st.set_page_config(
     layout="wide",
 )
 
+from utils.ui_components import inject_app_css, render_brand_footer
+
+st.set_page_config(
+    page_title="Gemini YouTube Video Intelligence & RAG",
+    page_icon="🎬",
+    layout="wide",
+)
+inject_app_css()
+
 # --- Initialize Session State ---
 if "rag_service" not in st.session_state:
     st.session_state.rag_service = None
@@ -456,3 +465,4 @@ with tab_summary:
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 use_container_width=True,
             )
+render_brand_footer()
