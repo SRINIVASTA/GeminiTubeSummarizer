@@ -44,15 +44,41 @@ class YouTubeRAGService:
         ranked_keys = sorted(scores.keys(), key=lambda x: scores[x], reverse=True)
         return [doc_map[key] for key in ranked_keys]
 
-    def rewrite_query(self, question: str, chat_history: List[Dict[str, str]]) -> str:
-        if not chat_history:
-            return question
+    def _is_broad_summary_request(self, text: str) -> bool:
+        triggers = (
+            "one by one", "step by step", "step-by-step", "summarize",
+            "summary", "overview", "key points", "takeaways", "all points",
+            "explain everything", "what is this video about"
+        )
+        lowered = text.lower()
+        return any(t in lowered for t in triggers)
 
-        history_str = "\n".join(f"{m['role']}: {m['content']}" for m in chat_history[-4:])
+    def _get_overview_chunks(self, count: int = 5) -> List[Document]:
+        """Evenly samples chunks across the video for broad summary/step-by-step queries."""
+        total = len(self.documents)
+        if total <= count:
+            return self.documents
+        step = max(1, total // count)
+        return [self.documents[i] for i in range(0, total, step)][:count]
+
+    def rewrite_query(self, question: str, chat_history: List[Dict[str, str]]) -> str:
+        # Grab a tiny sample from the opening chunk so even Turn 1 vague queries have topic context
+        opening_context = self.documents[0].page_content[:250] if self.documents else ""
+        history_str = (
+            "\n".join(f"{m['role']}: {m['content']}" for m in chat_history[-4:])
+            if chat_history
+            else "No prior messages."
+        )
+
         prompt = (
-            "Rewrite the follow-up question into a standalone search query using the chat history. "
-            "Return ONLY the rewritten query.\n\n"
-            f"History:\n{history_str}\n\nFollow-up: {question}"
+            "Rewrite the user's message into a clear, keyword-rich standalone search query "
+            "for retrieving transcript segments from a YouTube video. "
+            "If the user asks a vague follow-up (like 'give one by one' or 'explain more'), "
+            "resolve it using the chat history or video opening snippet. "
+            "Return ONLY the rewritten search query.\n\n"
+            f"Video Opening Snippet:\n{opening_context}\n\n"
+            f"Chat History:\n{history_str}\n\n"
+            f"User Message: {question}"
         )
         response = self.client.models.generate_content(
             model=self.model_name,
@@ -81,6 +107,13 @@ class YouTubeRAGService:
         start_time = time.perf_counter()
         standalone_query = self.rewrite_query(question, chat_history)
         top_docs, best_score = self.retrieve_and_rerank(standalone_query)
+
+        # Fallback for broad "one by one" / "summarize" queries where cross-encoder scores dip
+        if (not top_docs or best_score < -2.0) and (
+            self._is_broad_summary_request(question) or self._is_broad_summary_request(standalone_query)
+        ):
+            top_docs = self._get_overview_chunks(count=5)
+            best_score = 0.0
 
         if not top_docs or best_score < -2.0:
             return {
@@ -118,10 +151,19 @@ class YouTubeRAGService:
             ),
         )
 
+        answer_text = response.text or "I couldn't find that in this video."
+
+        # Filter footer sources so only timestamps actually cited in the answer appear in "Jump to moment"
+        cited_sources = [
+            d.metadata for d in top_docs if d.metadata["timestamp"] in answer_text
+        ]
+        if not cited_sources and "I couldn't find that in this video." not in answer_text:
+            cited_sources = [d.metadata for d in top_docs]
+
         usage = getattr(response, "usage_metadata", None)
         return {
-            "answer": response.text or "I couldn't find that in this video.",
-            "sources": [d.metadata for d in top_docs],
+            "answer": answer_text,
+            "sources": cited_sources,
             "rewritten_query": standalone_query,
             "latency_sec": round(time.perf_counter() - start_time, 2),
             "prompt_tokens": getattr(usage, "prompt_token_count", 0) or 0,
