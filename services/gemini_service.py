@@ -37,35 +37,79 @@ class VideoRestrictedError(Exception):
 
 def fetch_timestamped_captions(video_id: str) -> List[Dict[str, Any]]:
     """
-    Zero-dependency timestamped caption fetcher using YouTube watch page & timedtext XML.
+    Zero-dependency timestamped caption fetcher using YouTube InnerTube API & watch page XML.
     Requires NO YouTube Data API and NO youtube-transcript-api library.
     """
+    tracks = []
+
+    # 1. Try YouTube InnerTube Player API (bypasses Streamlit Cloud consent walls)
     try:
+        innertube_url = "https://youtube.com"
+        payload = json.dumps(
+            {
+                "context": {
+                    "client": {
+                        "clientName": "ANDROID",
+                        "clientVersion": "19.09.37",
+                        "androidSdkVersion": 30,
+                    }
+                },
+                "videoId": video_id,
+            }
+        ).encode("utf-8")
         req = urllib.request.Request(
-            f"https://youtube.com{video_id}&bpctr=9999999999&has_verified=1",
+            innertube_url,
+            data=payload,
             headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                "Accept-Language": "en-US,en;q=0.9",
-                "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+999",
+                "Content-Type": "application/json",
+                "User-Agent": "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip",
             },
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
-            page_html = resp.read().decode("utf-8", errors="ignore")
-
-        match = re.search(r'"captionTracks":(\[.*?\])', page_html)
-        if not match:
-            raise VideoRestrictedError(f"No public caption tracks found for video `{video_id}`.")
-
-        tracks = json.loads(match.group(1))
-        selected = next(
-            (t for t in tracks if t.get("languageCode", "").startswith("en") and t.get("kind") != "asr"),
-            next((t for t in tracks if t.get("languageCode", "").startswith("en")), tracks[0]),
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        tracks = (
+            data.get("captions", {})
+            .get("playerCaptionsTracklistRenderer", {})
+            .get("captionTracks", [])
         )
+    except Exception as exc:
+        logger.info("InnerTube player fetch failed for %s: %s", video_id, exc)
 
-        base_url = selected.get("baseUrl")
-        if not base_url:
-            raise VideoRestrictedError(f"Caption track URL missing for video `{video_id}`.")
+    # 2. Fallback to standard watch page HTML scrape
+    if not tracks:
+        try:
+            watch_url = f"https://youtube.com{video_id}&bpctr=9999999999&has_verified=1"
+            req = urllib.request.Request(
+                watch_url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                    "Accept-Language": "en-US,en;q=0.9",
+                    "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+999",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                page_html = resp.read().decode("utf-8", errors="ignore")
 
+            match = re.search(r'"captionTracks":(\[.*?\])', page_html)
+            if match:
+                tracks = json.loads(match.group(1))
+        except Exception as exc:
+            logger.warning("Watch page HTML scrape failed for %s: %s", video_id, exc)
+
+    if not tracks:
+        raise VideoRestrictedError(f"No public caption tracks found for video `{video_id}`.")
+
+    # Prefer manual English captions, then auto-generated English, then first available track
+    selected = next(
+        (t for t in tracks if t.get("languageCode", "").startswith("en") and t.get("kind") != "asr"),
+        next((t for t in tracks if t.get("languageCode", "").startswith("en")), tracks[0]),
+    )
+
+    base_url = selected.get("baseUrl")
+    if not base_url:
+        raise VideoRestrictedError(f"Caption track URL missing for video `{video_id}`.")
+
+    try:
         with urllib.request.urlopen(base_url, timeout=10) as cap_resp:
             raw_data = cap_resp.read().decode("utf-8", errors="ignore")
 
@@ -86,12 +130,10 @@ def fetch_timestamped_captions(video_id: str) -> List[Dict[str, Any]]:
             raise VideoRestrictedError(f"Extracted caption XML was empty for video `{video_id}`.")
 
         return segments
-
     except VideoRestrictedError:
         raise
     except Exception as exc:
-        logger.warning("Zero-dependency caption extraction failed for %s: %s", video_id, exc)
-        raise VideoRestrictedError(f"Failed to fetch captions for `{video_id}`: {exc}") from exc
+        raise VideoRestrictedError(f"Failed to parse captions for `{video_id}`: {exc}") from exc
 
 
 class GeminiVideoService:
@@ -107,7 +149,7 @@ class GeminiVideoService:
     @staticmethod
     def _fetch_youtube_captions(video_url: str) -> Optional[str]:
         """Fallback flat-text caption fetcher for single-shot summarization."""
-        id_match = re.search(r"v=([a-zA-Z0-9_-]{11})", video_url)
+        id_match = re.search(r"(?:v=|\/shorts\/|youtu\.be\/|\/embed\/)([a-zA-Z0-9_-]{11})", video_url)
         if not id_match:
             return None
         try:
@@ -132,6 +174,7 @@ class GeminiVideoService:
         )
         start_time = time.perf_counter()
 
+        # Mode 1: Manual transcript provided
         if transcript_text and transcript_text.strip():
             response = self.client.models.generate_content(
                 model=model,
@@ -139,6 +182,7 @@ class GeminiVideoService:
             )
             source_mode = "Manual Transcript"
 
+        # Mode 2: YouTube URL
         elif video_url:
             try:
                 response = self.client.models.generate_content(
