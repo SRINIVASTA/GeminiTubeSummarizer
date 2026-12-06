@@ -1,4 +1,25 @@
 import re
+import logging
+import streamlit as st
+from services.gemini_service import (
+    GeminiVideoService,
+    PROMPT_TEMPLATES,
+    VideoRestrictedError,
+    fetch_timestamped_captions,
+)
+from services.rag_service import YouTubeRAGService
+from utils.validators import (
+    extract_video_id,
+    extract_multiple_video_ids,
+    build_watch_url,
+)
+from utils.chunker import chunk_transcript_segments
+from utils.exporters import (
+    generate_txt_report,
+    generate_docx_report,
+    clean_chat_history,
+)
+import re
 from collections import Counter
 import pandas as pd
 
@@ -26,27 +47,6 @@ def render_keyword_chart(chunks):
         df = pd.DataFrame(top_words, columns=["Keyword", "Mentions"]).set_index("Keyword")
         st.caption("📊 **Top Video Keywords (Suggested Search Terms)**")
         st.bar_chart(df, horizontal=True, height=280)
-
-import logging
-import streamlit as st
-from services.gemini_service import (
-    GeminiVideoService,
-    PROMPT_TEMPLATES,
-    VideoRestrictedError,
-    fetch_timestamped_captions,
-)
-from services.rag_service import YouTubeRAGService
-from utils.validators import (
-    extract_video_id,
-    extract_multiple_video_ids,
-    build_watch_url,
-)
-from utils.chunker import chunk_transcript_segments
-from utils.exporters import (
-    generate_txt_report,
-    generate_docx_report,
-    clean_chat_history,
-)
 
 logging.basicConfig(
     level=logging.INFO,
