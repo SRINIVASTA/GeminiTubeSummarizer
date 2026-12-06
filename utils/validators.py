@@ -30,7 +30,7 @@ def extract_multiple_video_ids(raw_text: str) -> List[str]:
 
 
 def build_watch_url(video_id: str, start_sec: Optional[int] = None) -> str:
-    url = f"https://youtube.com{video_id}"
+    url = f"https://www.youtube.com/watch?v={video_id}"
     if start_sec is not None:
         url += f"&t={int(start_sec)}s"
     return url
