@@ -1,12 +1,12 @@
-# 🎬 Gemini YouTube Video Intelligence
+# 🎬 Gemini YouTube Video Intelligence & Multi-Video RAG
 
-A cloud-ready Streamlit web application for executive YouTube video summarization, full transcription, custom prompt analysis, and structured TXT/DOCX reporting powered by **Google Gemini 2.5 Flash & Pro**.
+A cloud-ready Streamlit web application for **Multi-Video Hybrid RAG Q&A**, **Executive YouTube Video Summarization**, **YouTube-Masked Word Cloud Topic Analytics**, and structured **TXT/DOCX Intelligence Reporting** powered by **Google Gemini 2.5 Flash & Pro**.
 
 ## About
 
-**Gemini YouTube Video Intelligence** provides an enterprise-grade pipeline for turning any YouTube video, YouTube Short, or raw video transcript into structured executive summaries, actionable takeaways, and downloadable reports with real-time token and latency telemetry.
+**Gemini YouTube Video Intelligence & RAG** provides an enterprise-grade, dual-mode workspace for turning single or multiple YouTube videos, YouTube Shorts, or raw video transcripts into a searchable knowledge base and executive report suite with live token and latency telemetry.
 
-Built and maintained by [@SRINIVASTA](https://github.com/SRINIVASTA), this repository features a stateful Streamlit workspace, a resilient Gemini ingestion service with automatic InnerTube/timedtext caption fallback, 1-hour `@st.cache_data` response caching, and formatted DOCX/TXT report generators.
+Built and maintained by [@SRINIVASTA](https://github.com/SRINIVASTA), this repository combines **FAISS + BM25 Hybrid Search**, **Reciprocal Rank Fusion (RRF)**, **Cross-Encoder Re-Ranking (`ms-marco-MiniLM-L-6-v2`)**, **Conversational Query Rewriting**, and **Direct Multimodal Video Streaming**.
 
 <img src="assets/desktop.png">
 
@@ -14,35 +14,39 @@ Built and maintained by [@SRINIVASTA](https://github.com/SRINIVASTA), this repos
 
 | Module | Description |
 | :--- | :--- |
-| `app.py` | Thin, stateful Streamlit web interface featuring session history, custom prompt mode, 1-hour response caching (`@st.cache_data`), 2-row telemetry cards, and instant report downloads. |
-| `services/gemini_service.py` | Core Gemini 2.5 API client (`gemini-2.5-flash` / `gemini-2.5-pro`) with exponential backoff retries (`429`/`503`), direct YouTube `FileData` streaming, and zero-dependency caption fallback. |
-| `utils/validators.py` | Regex-based YouTube URL and 11-character video ID extractor (`watch?v=`, `shorts/`, `youtu.be/`, `embed/`, or bare IDs) with canonical URL normalization. |
-| `utils/exporters.py` | Structured report generator building timestamped `.txt` summaries and formatted `.docx` Word intelligence reports via `python-docx`. |
+| `app.py` | Stateful dual-tab Streamlit web interface featuring the **Multi-Video RAG Chatbot**, **Executive Summarizer**, **YouTube-Masked Word Cloud** visualizer, live sidebar telemetry, and instant report downloads. |
+| `services/rag_service.py` | Hybrid retrieval & re-ranking engine combining **BGE (`BAAI/bge-small-en-v1.5`) FAISS** vector search, **BM25** lexical search, **Reciprocal Rank Fusion**, **Cross-Encoder** scoring, conversational query rewriting, and cited-only timestamp filtering. |
+| `services/gemini_service.py` | Core Gemini 2.5 API client (`gemini-2.5-flash` / `gemini-2.5-pro`) with exponential backoff retries (`429`/`503`), direct YouTube `FileData` streaming, and zero-dependency caption extraction. |
+| `utils/chunker.py` | Sliding-window transcript segmenter that groups captions into timestamped LangChain `Document` chunks with deep-linked YouTube URLs (`&t=Xs`). |
+| `utils/validators.py` | Regex-based single and multi-video YouTube URL and 11-character ID extractor (`watch?v=`, `shorts/`, `youtu.be/`, `embed/`, or bare IDs) with canonical URL normalization. |
+| `utils/exporters.py` | Structured report generator that filters out empty/failed turns, bundles all indexed knowledge base chunks, and builds timestamped `.txt` and formatted `.docx` Word intelligence reports. |
 
 ### Architecture & Workflow
 
 ```mermaid
 flowchart TD
     subgraph User_Interface_Layer["User Interface Layer - Streamlit"]
-        A["app.py<br>Streamlit Web Gateway"] e1@-->|"YouTube URL / ID or Transcript"| B["utils/validators.py<br>Video ID Extractor & URL Normalizer"]
-        B e2@-->|"Check Cache Key (TTL 1h)"| C{"@st.cache_data<br>Cache Hit?"}
-        C e3@-->|"Cache Hit"| H["Telemetry & Session State<br>2-Row Metrics + History"]
+        A["app.py<br>Dual-Tab Web Gateway"] e1@-->|"URLs / IDs / Transcript"| B["utils/validators.py<br>Single & Multi-Video ID Parser"]
+        B e2@-->|"Tab 1: Multi-Video RAG"| C["utils/chunker.py<br>Timestamped Sliding-Window Chunker"]
+        B e3@-->|"Tab 2: Executive Summarizer"| G["services/gemini_service.py<br>Gemini 2.5 Flash / Pro"]
     end
 
-    subgraph Gemini_Ingestion_Layer["Gemini Video Intelligence Service"]
-        C e4@-->|"Cache Miss"| D["services/gemini_service.py<br>Gemini 2.5 Flash / Pro"]
-        D e5@-->|"Primary Mode"| E["Direct YouTube FileData Stream"]
-        E e6@-->|"Restricted / Blocked Video"| F["Zero-Dependency Caption Fallback<br>InnerTube & TimedText"]
-        D e7@-->|"Manual Paste Mode"| G["Direct Transcript Prompting"]
-        E e8@-->|"Response + Usage Metadata"| H
-        F e9@-->|"Response + Usage Metadata"| H
-        G e10@-->|"Response + Usage Metadata"| H
+    subgraph Hybrid_RAG_Layer["Multi-Video Hybrid RAG Engine (services/rag_service.py)"]
+        C e4@-->|"Embed & Index"| D["FAISS (BGE-Small) + BM25<br>Reciprocal Rank Fusion"]
+        C e5@-->|"Topic Visualization"| V["YouTube-Masked Word Cloud<br>& Timestamp Inspector"]
+        D e6@-->|"Query Rewrite + Re-Rank"| E["Cross-Encoder (MiniLM-L-6)<br>& Cited Timestamp Filter"]
+        E e7@-->|"Grounded Excerpts + Telemetry"| H["Session State & Sidebar Telemetry<br>Latency, Chunks & Token Metrics"]
+    end
+
+    subgraph Direct_Ingestion_Layer["Direct Video Intelligence Service"]
+        G e8@-->|"Primary / Fallback Stream"| F["Multimodal Video Stream<br>or Caption Fallback"]
+        F e9@-->|"Summary + Usage Metadata"| H
     end
 
     subgraph Report_Export_Layer["Structured Report Export Layer"]
-        H e11@-->|"Render Output"| I["utils/exporters.py<br>Timestamped Report Builder"]
-        I e12@-->|"UTF-8 Plain Text"| J["Download .TXT Report"]
-        I e13@-->|"Formatted Headings & Metadata"| K["Download .DOCX Report"]
+        H e10@-->|"Clean History + All Chunks"| I["utils/exporters.py<br>Timestamped Report Builder"]
+        I e11@-->|"UTF-8 Plain Text"| J["Download .TXT Report"]
+        I e12@-->|"Formatted Headings & Metadata"| K["Download .DOCX Report"]
     end
 
     e1@{ animate: true }
@@ -57,14 +61,15 @@ flowchart TD
     e10@{ animate: true }
     e11@{ animate: true }
     e12@{ animate: true }
-    e13@{ animate: true }
 ```
 
 ### Key Capabilities
 
-* **Multi-Mode Video Analysis & Telemetry:** Choose between *Executive Summary (3 sentences)*, *Key Takeaways & Action Items*, *Detailed Brief*, *Full Transcription*, or *Custom Prompt*, with live **Ingestion Mode**, **Model**, **Latency**, **Input Tokens**, and **Output Tokens** metrics.
-* **Three-Tier Resilient Ingestion:** Processes videos directly via Gemini's multimodal YouTube `FileData` stream, automatically falls back to YouTube's public caption tracks when creator restrictions apply, and supports manual transcript pasting.
-* **Smart Caching & Persistent Exports:** Caches repeated queries for 1 hour (`@st.cache_data`) to eliminate redundant API token spend and preserves session history alongside one-click `.txt` and `.docx` report downloads.
+* **Grounded Multi-Video RAG Chatbot:** Index one or multiple YouTube videos simultaneously, ask follow-up questions with **conversational query rewriting**, and jump directly to exact video moments via verified clickable timestamps (`[▶ MM:SS](URL)`).
+* **Hybrid Retrieval & Cross-Encoder Re-Ranking:** Blends semantic dense retrieval (**FAISS + `BAAI/bge-small-en-v1.5`**) with keyword sparse retrieval (**BM25**), merges rankings via **Reciprocal Rank Fusion**, and scores top passages with **`cross-encoder/ms-marco-MiniLM-L-6-v2`**.
+* **Visual Topic Analytics & Chunk Inspector:** Generates a dark-themed, **YouTube-masked Word Cloud** alongside an interactive timestamped chunk viewer so users can spot key themes and suggested search terms at a glance.
+* **Multi-Mode Executive Summarizer:** Supports *Executive Summary (3 sentences)*, *Key Takeaways & Action Items*, *Detailed Brief*, *Full Transcription*, and *Custom Prompt* modes using direct multimodal video streaming or automatic caption fallback.
+* **Clean Intelligence Exports & Live Telemetry:** Tracks turn-by-turn **Latency**, **Chunks Used**, **Input/Output Tokens**, and **Rewritten Search Queries**, while exporting cleaned Q&A logs plus full knowledge base chunks to `.txt` and `.docx`.
 
 ## Repository Structure
 
@@ -76,12 +81,14 @@ GeminiTubeSummarizer/
 │   └── desktop.png             # Application screenshot preview
 ├── services/
 │   ├── __init__.py
-│   └── gemini_service.py       # Gemini 2.5 client, retries, telemetry & caption fallback
+│   ├── gemini_service.py       # Gemini 2.5 client, retries, telemetry & caption fallback
+│   └── rag_service.py          # Hybrid search (FAISS + BM25), RRF, Cross-Encoder & query rewriter
 ├── utils/
 │   ├── __init__.py
-│   ├── validators.py           # YouTube URL / Video ID parser and normalizer
-│   └── exporters.py            # Timestamped TXT and formatted DOCX report builders
-├── app.py                      # Main stateful Streamlit web interface
+│   ├── chunker.py              # Timestamped transcript chunker with deep-link metadata
+│   ├── validators.py           # Single & multi-video YouTube URL / Video ID parser
+│   └── exporters.py            # Cleaned chat + knowledge base TXT and DOCX report builders
+├── app.py                      # Main dual-tab Streamlit web interface & Word Cloud visualizer
 ├── requirements.txt            # Python dependencies
 ├── LICENSE                     # MIT License
 └── README.md
@@ -89,7 +96,7 @@ GeminiTubeSummarizer/
 
 ## Installation & Local Setup
 
-You can clone and run **Gemini YouTube Video Intelligence** locally across Windows, macOS, and Linux:
+You can clone and run **Gemini YouTube Video Intelligence & RAG** locally across Windows, macOS, and Linux:
 
 ### 1. Clone the repository
 
