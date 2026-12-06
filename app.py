@@ -176,9 +176,11 @@ with tab_rag:
             with st.chat_message(msg["role"]):
                 st.markdown(msg["content"])
                 if msg.get("sources"):
-                    with st.expander("🔗 Retrieved Timestamp Sources"):
-                        for src in msg["sources"]:
-                            st.markdown(f"- **Video `{src['video_id']}`** at [▶ {src['timestamp']}]({src['url']})")
+                    links = " • ".join(
+                        f"[▶ {src['timestamp']} (`{src['video_id']}`)]({src['url']})"
+                        for src in msg["sources"]
+                    )
+                    st.caption(f"**Jump to moment:** {links}")
 
         # Chat input
         user_question = st.chat_input("Ask a question grounded in the loaded video(s)...")
