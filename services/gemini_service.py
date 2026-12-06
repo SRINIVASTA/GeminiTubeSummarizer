@@ -40,11 +40,11 @@ def _gemini_timestamped_fallback(video_id: str, api_key: str) -> List[Dict[str, 
     client = genai.Client(api_key=api_key.strip())
     watch_url = f"https://youtube.com{video_id}"
     prompt = (
-        "Transcribe the spoken dialogue and key visual events in this video with exact timestamps. "
-        "Format EVERY line strictly as: [MM:SS] text\n"
+        "Provide a detailed chronological log of all spoken dialogue and visual scenes in this video with timestamps. "
+        "Start every line with [MM:SS] followed by what is said or shown.\n"
         "Example:\n"
-        "[00:00] Introduction to the topic.\n"
-        "[00:15] Demonstration of the main feature."
+        "[00:00] Jack asks Rose if she wants to go to a real party.\n"
+        "[00:08] They walk down to the third-class deck."
     )
     response = client.models.generate_content(
         model="gemini-2.5-flash",
@@ -55,16 +55,29 @@ def _gemini_timestamped_fallback(video_id: str, api_key: str) -> List[Dict[str, 
             ]
         ),
     )
+
     segments: List[Dict[str, Any]] = []
-    for line in (response.text or "").splitlines():
-        m = re.match(r"^\[(\d{1,2}):(\d{2})(?::(\d{2}))?\]\s*(.+)$", line.strip())
+    raw_text = (response.text or "").strip()
+
+    for line in raw_text.splitlines():
+        # Matches [00:12], **[00:12]**, 00:12 -, or (00:12)
+        m = re.match(
+            r"^[\*\-\s\[\(]*(\d{1,2}):(\d{2})(?::(\d{2}))?[\]\)\*\:\-\s]+(.+)$",
+            line.strip(),
+        )
         if m:
             if m.group(3) is not None:
                 start_sec = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
             else:
                 start_sec = int(m.group(1)) * 60 + int(m.group(2))
             segments.append({"text": m.group(4).strip(), "start": float(start_sec), "duration": 5.0})
+
+    # Safety fallback: if Gemini returned paragraphs without timestamps, index as 00:00
+    if not segments and raw_text:
+        segments.append({"text": raw_text, "start": 0.0, "duration": 10.0})
+
     return segments
+
 def fetch_timestamped_captions(video_id: str, api_key: Optional[str] = None) -> List[Dict[str, Any]]:
     """
     Zero-dependency timestamped caption fetcher using YouTube InnerTube API & watch page XML,
