@@ -42,13 +42,13 @@ def inject_app_css() -> None:
     @media (max-width: 640px) {
         .brand-footer {
             font-size: 0.72rem !important;
-            padding: 5px 8px !important;
+            padding: 6px 8px !important;
         }
     }
     @media (min-width: 641px) {
         .brand-footer {
             font-size: 0.85rem !important;
-            padding: 7px 16px !important;
+            padding: 8px 16px !important;
         }
     }
     .brand-footer {
@@ -56,24 +56,28 @@ def inject_app_css() -> None:
         left: 0;
         bottom: 0;
         width: 100%;
-        background: rgba(15, 23, 42, 0.95);
-        border-top: 1px solid #1e293b;
-        color: #94a3b8;
+        background-color: #060911 !important;
+        border-top: 1px solid #1e293b !important;
+        color: #f8fafc !important;
         text-align: center;
-        z-index: 9999;
-        backdrop-filter: blur(6px);
+        z-index: 99999;
+        box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.75);
+    }
+    .brand-footer strong {
+        color: #ffffff !important;
     }
     .brand-footer a {
-        color: #38bdf8;
+        color: #38bdf8 !important;
         text-decoration: none;
         font-weight: 600;
     }
     .brand-footer a:hover {
+        color: #7dd3fc !important;
         text-decoration: underline;
     }
     .footer-separator {
         margin: 0 8px;
-        color: #475569;
+        color: #64748b !important;
     }
     </style>
     """
@@ -85,9 +89,9 @@ def render_brand_footer() -> None:
     <div class="brand-footer">
         <span>🎬 <strong>Gemini YouTube Video Intelligence &amp; RAG</strong> • Built by <strong>T A Srinivas (Srinivasta)</strong> • Tanakala AI Solutions</span>
         <span class="footer-separator">|</span>
-        <a href="https://www.linkedin.com/in/srinivas-t-a-557637119/" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+        <a href="https://linkedin.com" target="_blank" rel="noopener noreferrer">LinkedIn</a>
         <span class="footer-separator">•</span>
-        <a href="https://srinivasta.github.io" target="_blank" rel="noopener noreferrer">Website</a>
+        <a href="https://github.io" target="_blank" rel="noopener noreferrer">Website</a>
         <span class="footer-separator">•</span>
         <a href="mailto:tasrinivass@gmail.com">Email</a>
     </div>
