@@ -434,12 +434,17 @@ with tab_summary:
     if st.session_state.summary_result:
         res = st.session_state.summary_result
         st.divider()
-        m1, m2, m3, m4, m5 = st.columns(5)
-        m1.metric("Ingestion Mode", res["ingestion_mode"])
-        m2.metric("Model", res["model"])
-        m3.metric("Latency", f"{res['latency_sec']}s")
-        m4.metric("Input Tokens", f"{res['prompt_tokens']:,}")
-        m5.metric("Output Tokens", f"{res['output_tokens']:,}")
+
+        # Row 1: Wide cards so long strings like "Direct Video Stream" never overlap
+        r1_c1, r1_c2 = st.columns(2)
+        r1_c1.metric("Ingestion Mode", res["ingestion_mode"])
+        r1_c2.metric("Model", res["model"])
+
+        # Row 2: Numeric telemetry
+        r2_c1, r2_c2, r2_c3 = st.columns(3)
+        r2_c1.metric("Latency", f"{res['latency_sec']}s")
+        r2_c2.metric("Input Tokens", f"{res['prompt_tokens']:,}")
+        r2_c3.metric("Output Tokens", f"{res['output_tokens']:,}")
 
         st.subheader(f"📋 {res['mode']}")
         st.markdown(res["text"])
