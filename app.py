@@ -31,6 +31,8 @@ if "rag_service" not in st.session_state:
     st.session_state.rag_service = None
 if "indexed_videos" not in st.session_state:
     st.session_state.indexed_videos = []
+if "all_chunks" not in st.session_state:
+    st.session_state.all_chunks = []
 if "chat_messages" not in st.session_state:
     st.session_state.chat_messages = []
 if "last_rag_telemetry" not in st.session_state:
@@ -70,7 +72,6 @@ with st.sidebar:
         help="Flash is optimized for low-latency RAG & summaries; Pro excels at deep reasoning.",
     )
 
-    # Live RAG Telemetry in Sidebar
     if st.session_state.last_rag_telemetry:
         st.divider()
         st.subheader("📊 Last RAG Turn Telemetry")
@@ -152,25 +153,33 @@ with tab_rag:
                             model_name=model_choice,
                         )
                         st.session_state.indexed_videos = loaded_ids
+                        st.session_state.all_chunks = all_chunks
                         st.session_state.chat_messages = []
                         st.session_state.last_rag_telemetry = None
                         status.update(
                             label=f"Knowledge Base Ready ({len(loaded_ids)} video(s), {len(all_chunks)} chunks)",
                             state="complete",
+                            expanded=True,
                         )
                     else:
-                        status.update(label="Indexing failed", state="error")
+                        status.update(label="Indexing failed", state="error", expanded=True)
 
                 for err in errors:
                     st.error(err)
 
-    # Display active video badges & export option
+    # Display active video badges & chunk inspector
     if st.session_state.rag_service and st.session_state.indexed_videos:
         st.info(
             "**Active Knowledge Base:** "
             + ", ".join(f"[`{vid}`]({build_watch_url(vid)})" for vid in st.session_state.indexed_videos)
         )
 
+        if st.session_state.all_chunks:
+            with st.expander(f"📄 View All {len(st.session_state.all_chunks)} Timestamped Chunks"):
+                for idx, doc in enumerate(st.session_state.all_chunks, 1):
+                    st.markdown(
+                        f"**{idx}. [▶ {doc.metadata['timestamp']}]({doc.metadata['url']})** — {doc.page_content}"
+                    )
         # Render existing conversation
         for msg in st.session_state.chat_messages:
             with st.chat_message(msg["role"]):
@@ -192,7 +201,6 @@ with tab_rag:
             with st.chat_message("assistant"):
                 with st.spinner("Retrieving, re-ranking, and verifying with Gemini..."):
                     try:
-                        # Update model dynamically if user switched Flash <-> Pro in sidebar
                         st.session_state.rag_service.model_name = model_choice
                         rag_response = st.session_state.rag_service.ask(
                             question=user_question,
@@ -203,9 +211,11 @@ with tab_rag:
 
                         st.markdown(answer_text)
                         if sources:
-                            with st.expander("🔗 Retrieved Timestamp Sources"):
-                                for src in sources:
-                                    st.markdown(f"- **Video `{src['video_id']}`** at [▶ {src['timestamp']}]({src['url']})")
+                            links = " • ".join(
+                                f"[▶ {src['timestamp']} (`{src['video_id']}`)]({src['url']})"
+                                for src in sources
+                            )
+                            st.caption(f"**Jump to moment:** {links}")
 
                         st.session_state.chat_messages.append(
                             {
