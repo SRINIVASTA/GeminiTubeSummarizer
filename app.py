@@ -13,7 +13,11 @@ from utils.validators import (
     build_watch_url,
 )
 from utils.chunker import chunk_transcript_segments
-from utils.exporters import generate_txt_report, generate_docx_report
+from utils.exporters import (
+    generate_txt_report,
+    generate_docx_report,
+    clean_chat_history,
+)
 
 logging.basicConfig(
     level=logging.INFO,
