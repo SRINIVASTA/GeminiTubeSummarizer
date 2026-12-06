@@ -165,6 +165,11 @@ with st.sidebar:
         options=["gemini-2.5-flash", "gemini-2.5-pro"],
         index=0,
     )
+    
+    st.divider()
+    st.subheader("🎯 Sample Video to Test")
+    st.caption("Copy and paste this demo URL into either tab:")
+    st.code("https://www.youtube.com/watch?v=liY5yB89iN4", language=None)
 
     # Always-visible RAG Telemetry (updates dynamically on each chat turn)
     st.divider()
