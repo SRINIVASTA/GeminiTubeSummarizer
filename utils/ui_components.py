@@ -1,8 +1,8 @@
-import streamlit as st
+mport streamlit as st
 
 
 def inject_app_css() -> None:
-    """Injects sleek dark-mode CSS, hides default Streamlit chrome, and styles the fixed footer."""
+    """Injects sleek dark-mode CSS, hides Streamlit Cloud toolbar chrome, and styles the fixed footer."""
     st.markdown(
         """
         <style>
@@ -11,13 +11,19 @@ def inject_app_css() -> None:
             background-color: #0b0f19;
             color: #f8fafc;
         }
-        /* Keep sidebar toggle accessible while hiding top bar background and menu */
+        /* Keep top header transparent so the left sidebar toggle arrow (>) stays accessible */
         header[data-testid="stHeader"] {
             background: transparent !important;
         }
-        #MainMenu, footer {
-            visibility: hidden;
-            height: 0;
+        /* Hide Share, Star, Edit, GitHub icon, Deploy button, Hamburger menu & default footer */
+        [data-testid="stToolbar"],
+        [data-testid="stActionButton"],
+        [data-testid="stDecoration"],
+        .stAppDeployButton,
+        #MainMenu,
+        footer {
+            display: none !important;
+            visibility: hidden !important;
         }
         .block-container {
             padding-top: clamp(1rem, 2.5vh, 2rem) !important;
@@ -86,7 +92,6 @@ def inject_app_css() -> None:
         """,
         unsafe_allow_html=True,
     )
-
 
 def render_brand_footer() -> None:
     """Renders the fixed bottom branding bar."""
