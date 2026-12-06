@@ -78,6 +78,10 @@ def inject_app_css() -> None:
         .brand-footer a:hover {
             text-decoration: underline;
         }
+        .footer-separator {
+            margin: 0 8px;
+            color: #475569;
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -86,10 +90,9 @@ def inject_app_css() -> None:
 
 def render_brand_footer() -> None:
     """Renders the fixed bottom branding bar."""
-    st.markdown(
-        """
-    <div class="footer">
-        <span>🪢 <strong>Tug-of-War Maths &amp; Engineering Arena</strong> • Built by <strong>T A Srinivas (Srinivasta)</strong> • Tanakala AI Solutions</span>
+    footer_html = """
+    <div class="brand-footer">
+        <span>🎬 <strong>Gemini YouTube Video Intelligence &amp; RAG</strong> • Built by <strong>T A Srinivas (Srinivasta)</strong> • Tanakala AI Solutions</span>
         <span class="footer-separator">|</span>
         <a href="https://www.linkedin.com/in/srinivas-t-a-557637119/" target="_blank" rel="noopener noreferrer">LinkedIn</a>
         <span class="footer-separator">•</span>
