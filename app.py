@@ -1,29 +1,22 @@
+import io
+import os
 import re
 import logging
+import numpy as np
+import matplotlib.pyplot as plt
 import streamlit as st
-from services.gemini_service import (
-    GeminiVideoService,
-    PROMPT_TEMPLATES,
-    VideoRestrictedError,
-    fetch_timestamped_captions,
-)
+from wordcloud import WordCloud
+
+from services.gemini_service import GeminiYouTubeService, fetch_timestamped_captions
 from services.rag_service import YouTubeRAGService
-from utils.validators import (
-    extract_video_id,
-    extract_multiple_video_ids,
-    build_watch_url,
-)
+from utils.validators import extract_video_id, extract_multiple_video_ids, build_youtube_url
 from utils.chunker import chunk_transcript_segments
 from utils.exporters import (
     generate_txt_report,
     generate_docx_report,
     clean_chat_history,
 )
-import io
-import re
-import numpy as np
-import matplotlib.pyplot as plt
-from wordcloud import WordCloud
+from utils.ui_components import inject_app_css, render_brand_footer
 
 STOP_WORDS = {
     "the", "and", "to", "of", "a", "in", "that", "is", "it", "for", "on", "with",
@@ -37,20 +30,18 @@ STOP_WORDS = {
     "you", "have", "they", "one", "just", "here", "also", "going", "very", "really"
 }
 
+
 def _create_youtube_mask(width: int = 800, height: int = 450) -> np.ndarray:
     """Creates a black-and-white outline mask shaped like a rounded YouTube screen."""
-    mask = np.full((height, width), 255, dtype=np.uint8)  # 255 = white (ignored)
+    mask = np.full((height, width), 255, dtype=np.uint8)
     y, x = np.ogrid[:height, :width]
-    
-    # Create a rounded rectangle / pill shape in the center (0 = black = filled with words)
     pad_x, pad_y = 60, 40
     rx, ry = (width - 2 * pad_x) / 2, (height - 2 * pad_y) / 2
     cx, cy = width / 2, height / 2
-    
-    # Superellipse formula (n=4 gives a sleek YouTube-style rounded rectangle)
     inside = ((np.abs(x - cx) / rx) ** 4 + (np.abs(y - cy) / ry) ** 4) <= 1.0
     mask[inside] = 0
     return mask
+
 
 def render_keyword_chart(chunks):
     all_text = " ".join(
@@ -70,9 +61,9 @@ def render_keyword_chart(chunks):
         height=450,
         background_color="#0E1117",
         mask=mask,
-        colormap="cool",          # Vibrant cyan-to-purple gradient on dark theme
+        colormap="cool",
         contour_width=2,
-        contour_color="#FF4B4B",  # Streamlit / YouTube accent red outline
+        contour_color="#FF4B4B",
         max_words=60,
         prefer_horizontal=0.85,
         random_state=42,
@@ -99,6 +90,7 @@ def render_keyword_chart(chunks):
 
     st.image(buf, use_container_width=True)
 
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -109,163 +101,154 @@ st.set_page_config(
     page_icon="🎬",
     layout="wide",
 )
-
-from utils.ui_components import inject_app_css, render_brand_footer
-
-st.set_page_config(
-    page_title="Gemini YouTube Video Intelligence & RAG",
-    page_icon="🎬",
-    layout="wide",
-)
 inject_app_css()
 
 # --- Initialize Session State ---
-if "rag_service" not in st.session_state:
-    st.session_state.rag_service = None
-if "indexed_videos" not in st.session_state:
-    st.session_state.indexed_videos = []
-if "all_chunks" not in st.session_state:
-    st.session_state.all_chunks = []
-if "chat_messages" not in st.session_state:
-    st.session_state.chat_messages = []
-if "last_rag_telemetry" not in st.session_state:
-    st.session_state.last_rag_telemetry = None
+for key, default in {
+    "rag_service": None,
+    "indexed_videos": [],
+    "all_chunks": [],
+    "chat_messages": [],
+    "rag_telemetry": None,
+    "summary_history": [],
+    "summary_result": None,
+}.items():
+    if key not in st.session_state:
+        st.session_state[key] = default
 
-if "result" not in st.session_state:
-    st.session_state.result = None
-if "last_source" not in st.session_state:
-    st.session_state.last_source = ""
-if "last_task" not in st.session_state:
-    st.session_state.last_task = ""
-if "history" not in st.session_state:
-    st.session_state.history = []
 
+# --- Cached Single-Video Summary Execution (TTL = 1 hour) ---
+@st.cache_data(ttl=3600, show_spinner=False)
+def run_cached_analysis(
+    api_key: str,
+    model_name: str,
+    video_id: str,
+    mode: str,
+    custom_prompt: str,
+    manual_transcript: str,
+):
+    service = GeminiYouTubeService(gemini_api_key=api_key, model_name=model_name)
+    return service.analyze_video(
+        video_id=video_id,
+        mode=mode,
+        custom_prompt=custom_prompt,
+        manual_transcript=manual_transcript,
+    )
 # --- Sidebar Configuration ---
 with st.sidebar:
-    st.title("⚙️ Configuration")
-
-    secret_key = st.secrets.get("GOOGLE_API_KEY", "") if hasattr(st, "secrets") else ""
-    if secret_key:
-        st.success("API Key loaded from workspace secrets.")
-        api_key = secret_key
-    else:
-        api_key = st.text_input(
-            "Google Gemini API Key",
-            type="password",
-            placeholder="AIza...",
-            help="Stored only in your current browser session.",
-        )
-
-    st.divider()
-
-    model_choice = st.selectbox(
+    st.header("⚙️ Configuration")
+    default_key = st.secrets.get("GOOGLE_API_KEY", os.getenv("GOOGLE_API_KEY", ""))
+    api_key = st.text_input(
+        "Google Gemini API Key",
+        value=default_key,
+        type="password",
+        placeholder="AIzaSy...",
+        help="Required for Gemini 2.5 inference and query rewriting.",
+    )
+    model_name = st.selectbox(
         "Gemini Model",
         options=["gemini-2.5-flash", "gemini-2.5-pro"],
         index=0,
-        help="Flash is optimized for low-latency RAG & summaries; Pro excels at deep reasoning.",
     )
 
-    if st.session_state.last_rag_telemetry:
-        st.divider()
-        st.subheader("📊 Last RAG Turn Telemetry")
-        tel = st.session_state.last_rag_telemetry
-        c1, c2 = st.columns(2)
-        c1.metric("Latency", f"{tel['latency_sec']}s")
-        c2.metric("Chunks Used", len(tel["sources"]))
-        c3, c4 = st.columns(2)
-        c3.metric("Input Tokens", f"{tel['prompt_tokens']:,}")
-        c4.metric("Output Tokens", f"{tel['output_tokens']:,}")
-        if tel.get("rewritten_query"):
-            st.caption(f"🔍 **Search Query:** `{tel['rewritten_query']}`")
+    # Always-visible RAG Telemetry (updates dynamically on each chat turn)
+    st.divider()
+    st.subheader("📊 Last RAG Turn Telemetry")
+    tel = st.session_state.get("rag_telemetry") or {}
+    c1, c2 = st.columns(2)
+    c1.metric("Latency", f"{tel.get('latency_sec', 0.0):.2f}s")
+    c2.metric("Chunks Used", tel.get("chunks_used", 0))
+    c3, c4 = st.columns(2)
+    c3.metric("Input Tokens", f"{tel.get('prompt_tokens', 0):,}")
+    c4.metric("Output Tokens", f"{tel.get('output_tokens', 0):,}")
+    if tel.get("rewritten_query"):
+        st.caption(f"🔍 **Search Query:** `{tel['rewritten_query']}`")
+    else:
+        st.caption("🔍 **Search Query:** *Waiting for first question...*")
 
-    if st.session_state.history:
+    if st.session_state.summary_history:
         st.divider()
         st.subheader("🕘 Summary History")
-        for idx, item in enumerate(reversed(st.session_state.history[-5:]), 1):
-            st.caption(f"{idx}. **{item['task']}** — `{item['source']}` ({item['mode']})")
+        for item in reversed(st.session_state.summary_history[-5:]):
+            st.caption(f"**{item['mode']}** — `{item['video_id']}` ({item['ingestion']})")
 
 # --- Main Workspace ---
 st.title("🎬 Gemini YouTube Video Intelligence & RAG")
-st.caption(
+st.markdown(
     "Grounded multi-video RAG chatbot with clickable timestamps, hybrid search (FAISS + BM25), "
     "cross-encoder re-ranking, and executive reporting."
 )
 
 tab_rag, tab_summary = st.tabs(["💬 Multi-Video RAG Chatbot", "📋 Executive Summarizer"])
 
-# =====================================================================
-# TAB 1: ADVANCED MULTI-VIDEO RAG CHATBOT
-# =====================================================================
+# ==============================================================================
+# TAB 1: MULTI-VIDEO HYBRID RAG CHATBOT
+# ==============================================================================
 with tab_rag:
-    with st.expander("📥 Step 1: Load YouTube Videos into Knowledge Base", expanded=not bool(st.session_state.rag_service)):
+    with st.expander("📥 Step 1: Load YouTube Videos into Knowledge Base", expanded=not bool(st.session_state.indexed_videos)):
         raw_urls = st.text_area(
             "YouTube URLs or 11-Character Video IDs (one per line or comma-separated)",
-            placeholder="https://youtube.com...",
+            placeholder=(
+                "https://youtube.com"
+                "https://youtu.be"
+                "lw3skqIQPZA"
+            ),
             height=100,
         )
-
         col_build, col_clear = st.columns([3, 1])
         with col_build:
             build_btn = st.button("⚡ Build Hybrid RAG Index", type="primary", use_container_width=True)
         with col_clear:
-            clear_chat_btn = st.button("🗑️ Reset Chat", use_container_width=True)
-
-        if clear_chat_btn:
-            st.session_state.chat_messages = []
-            st.session_state.last_rag_telemetry = None
-            st.rerun()
+            if st.button("🗑️ Clear KB", use_container_width=True):
+                st.session_state.rag_service = None
+                st.session_state.indexed_videos = []
+                st.session_state.all_chunks = []
+                st.session_state.chat_messages = []
+                st.session_state.rag_telemetry = None
+                st.rerun()
 
         if build_btn:
-            video_ids = extract_multiple_video_ids(raw_urls)
-            if not api_key:
-                st.error("Authentication required: Enter your Google Gemini API key in the sidebar.")
-            elif not video_ids:
-                st.warning("Please enter at least one valid YouTube URL or 11-character video ID.")
+            if not api_key.strip():
+                st.error("Please enter your Google Gemini API Key in the sidebar first.")
             else:
-                all_chunks = []
-                loaded_ids = []
-                errors = []
-
-                with st.status("Extracting timestamped transcripts & building hybrid index...", expanded=True) as status:
-                    for vid in video_ids:
-                        st.write(f"Fetching zero-dependency captions for `{vid}`...")
-                        try:
+                video_ids = extract_multiple_video_ids(raw_urls)
+                if not video_ids:
+                    st.error("No valid YouTube URLs or 11-character video IDs found.")
+                else:
+                    all_docs = []
+                    loaded_ids = []
+                    with st.status("Ingesting transcripts & building FAISS + BM25 index...", expanded=True) as status:
+                        for vid in video_ids:
+                            st.write(f"Fetching zero-dependency captions for `{vid}`...")
                             segments = fetch_timestamped_captions(vid, api_key=api_key)
-                            chunks = chunk_transcript_segments(video_id=vid, segments=segments)
-                            all_chunks.extend(chunks)
+                            if not segments:
+                                st.warning(f"⚠️ Could not extract captions for `{vid}` (captions may be disabled).")
+                                continue
+                            docs = chunk_transcript_segments(vid, segments)
+                            all_docs.extend(docs)
                             loaded_ids.append(vid)
-                            st.write(f"✅ `{vid}`: {len(chunks)} timestamped chunks created.")
-                        except VideoRestrictedError as vre:
-                            errors.append(f"`{vid}`: {vre}")
+                            st.write(f"✅ `{vid}`: {len(docs)} timestamped chunks created.")
 
-                    if all_chunks:
-                        st.write("Embedding with BGE & indexing into FAISS + BM25 + Cross-Encoder...")
-                        st.session_state.rag_service = YouTubeRAGService(
-                            documents=all_chunks,
-                            gemini_api_key=api_key,
-                            model_name=model_choice,
-                        )
-                        st.session_state.indexed_videos = loaded_ids
-                        st.session_state.all_chunks = all_chunks
-                        st.session_state.chat_messages = []
-                        st.session_state.last_rag_telemetry = None
-                        status.update(
-                            label=f"Knowledge Base Ready ({len(loaded_ids)} video(s), {len(all_chunks)} chunks)",
-                            state="complete",
-                            expanded=True,
-                        )
-                    else:
-                        status.update(label="Indexing failed", state="error", expanded=True)
+                        if not all_docs:
+                            status.update(label="Failed to extract captions from any provided video.", state="error")
+                        else:
+                            st.write("Embedding with BGE & indexing into FAISS + BM25 + Cross-Encoder...")
+                            st.session_state.rag_service = YouTubeRAGService(
+                                documents=all_docs,
+                                gemini_api_key=api_key,
+                                model_name=model_name,
+                            )
+                            st.session_state.indexed_videos = loaded_ids
+                            st.session_state.all_chunks = all_docs
+                            st.session_state.chat_messages = []
+                            st.session_state.rag_telemetry = None
+                            status.update(
+                                label=f"Knowledge Base Ready ({len(loaded_ids)} video(s), {len(all_docs)} chunks)",
+                                state="complete",
+                            )
 
-                for err in errors:
-                    st.error(err)
-
-    # Display active video badges & chunk inspector
-    if st.session_state.rag_service and st.session_state.indexed_videos:
-        st.info(
-            "**Active Knowledge Base:** "
-            + ", ".join(f"[`{vid}`]({build_watch_url(vid)})" for vid in st.session_state.indexed_videos)
-        )
+    if st.session_state.rag_service is not None:
+        st.info(f"**Active Knowledge Base:** {', '.join(f'`{v}`' for v in st.session_state.indexed_videos)}")
 
         if st.session_state.all_chunks:
             with st.expander(f"📄 View All {len(st.session_state.all_chunks)} Timestamped Chunks"):
@@ -275,6 +258,7 @@ with tab_rag:
                     st.markdown(
                         f"**{idx}. [▶ {doc.metadata['timestamp']}]({doc.metadata['url']})** — {doc.page_content}"
                     )
+
         # Render existing conversation
         for msg in st.session_state.chat_messages:
             with st.chat_message(msg["role"]):
@@ -287,54 +271,56 @@ with tab_rag:
                     st.caption(f"**Jump to moment:** {links}")
 
         # Chat input
-        user_question = st.chat_input("Ask a question grounded in the loaded video(s)...")
-        if user_question:
-            st.session_state.chat_messages.append({"role": "user", "content": user_question})
+        if user_q := st.chat_input("Ask a question grounded in the loaded video(s)..."):
+            st.session_state.chat_messages.append({"role": "user", "content": user_q})
             with st.chat_message("user"):
-                st.markdown(user_question)
+                st.markdown(user_q)
 
             with st.chat_message("assistant"):
-                with st.spinner("Retrieving, re-ranking, and verifying with Gemini..."):
-                    try:
-                        st.session_state.rag_service.model_name = model_choice
-                        rag_response = st.session_state.rag_service.ask(
-                            question=user_question,
-                            chat_history=st.session_state.chat_messages[:-1],
-                        )
-                        answer_text = rag_response["answer"]
-                        sources = rag_response["sources"]
+                with st.spinner("Searching hybrid index & re-ranking passages..."):
+                    result = st.session_state.rag_service.ask(
+                        question=user_q,
+                        chat_history=st.session_state.chat_messages[:-1],
+                    )
+                st.markdown(result["answer"])
+                if result["sources"]:
+                    links = " • ".join(
+                        f"[▶ {src['timestamp']} (`{src['video_id']}`)]({src['url']})"
+                        for src in result["sources"]
+                    )
+                    st.caption(f"**Jump to moment:** {links}")
 
-                        st.markdown(answer_text)
-                        if sources:
-                            links = " • ".join(
-                                f"[▶ {src['timestamp']} (`{src['video_id']}`)]({src['url']})"
-                                for src in sources
-                            )
-                            st.caption(f"**Jump to moment:** {links}")
+            st.session_state.chat_messages.append(
+                {
+                    "role": "assistant",
+                    "content": result["answer"],
+                    "sources": result["sources"],
+                }
+            )
+            st.session_state.rag_telemetry = {
+                "latency_sec": result["latency_sec"],
+                "chunks_used": len(result["sources"]),
+                "prompt_tokens": result["prompt_tokens"],
+                "output_tokens": result["output_tokens"],
+                "rewritten_query": result["rewritten_query"],
+            }
+            st.rerun()
 
-                        st.session_state.chat_messages.append(
-                            {
-                                "role": "assistant",
-                                "content": answer_text,
-                                "sources": sources,
-                            }
-                        )
-                        st.session_state.last_rag_telemetry = rag_response
-                        st.rerun()
-                    except Exception as exc:
-                        st.error(f"**RAG Error:** {exc}")
-
-        # Export Chat Session & Knowledge Base Chunks as TXT / DOCX
-        if st.session_state.chat_messages:
+        # Export Knowledge Base Chunks & Chat Session immediately after loading videos
+        if st.session_state.all_chunks:
             st.divider()
-            transcript_dump = clean_chat_history(st.session_state.chat_messages)
+            transcript_dump = (
+                clean_chat_history(st.session_state.chat_messages)
+                if st.session_state.chat_messages
+                else "No Q&A turns recorded yet. Full timestamped knowledge base chunks are attached below."
+            )
             source_ids = ", ".join(st.session_state.indexed_videos)
             kb_chunks = st.session_state.all_chunks
 
             c_txt, c_docx = st.columns(2)
             with c_txt:
                 st.download_button(
-                    label="📄 Export Chat & Chunks (.TXT)",
+                    label="📄 Export Report & Chunks (.TXT)",
                     data=generate_txt_report(
                         "Multi-Video RAG Q&A",
                         source_ids,
@@ -347,7 +333,7 @@ with tab_rag:
                 )
             with c_docx:
                 st.download_button(
-                    label="📘 Export Chat & Chunks (.DOCX)",
+                    label="📘 Export Report & Chunks (.DOCX)",
                     data=generate_docx_report(
                         "Multi-Video RAG Q&A",
                         source_ids,
@@ -358,111 +344,103 @@ with tab_rag:
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     use_container_width=True,
                 )
-# =====================================================================
-# TAB 2: EXISTING EXECUTIVE SUMMARIZER & DIRECT VIDEO ANALYSIS
-# =====================================================================
+# ==============================================================================
+# TAB 2: EXECUTIVE SINGLE-VIDEO SUMMARIZER
+# ==============================================================================
 with tab_summary:
-    task = st.selectbox(
+    mode = st.selectbox(
         "Analysis Mode",
-        options=list(PROMPT_TEMPLATES.keys()) + ["Custom Prompt"],
+        options=[
+            "Executive Summary (3 sentences)",
+            "Key Takeaways & Action Items",
+            "Detailed Brief",
+            "Full Transcription",
+            "Custom Prompt",
+        ],
     )
 
     custom_prompt = ""
-    if task == "Custom Prompt":
+    if mode == "Custom Prompt":
         custom_prompt = st.text_area(
             "Custom Instruction",
-            placeholder="e.g., Extract all product names and timestamps mentioned in this video.",
-            height=100,
+            placeholder="e.g., Extract all technical architecture decisions and tools mentioned.",
         )
 
     raw_url = st.text_input(
         "Single YouTube URL or Video ID",
-        placeholder="https://youtube.com... or 11-character ID",
+        placeholder="e.g., https://youtube.com or wjZofJX0v4M",
     )
 
     with st.expander("📝 Fallback: Paste Transcript Manually (for restricted videos)"):
         manual_transcript = st.text_area(
-            "Transcript Text",
-            height=140,
-            placeholder="Paste transcript here if both direct video fetching and caption extraction are unavailable...",
-            label_visibility="collapsed",
+            "Raw Video Transcript",
+            placeholder="Paste transcript text here if direct video ingestion is blocked...",
+            height=130,
         )
 
-    run_btn = st.button("🚀 Analyze Video", type="primary", use_container_width=True)
-
-    if run_btn:
-        video_id = extract_video_id(raw_url)
-
-        if not api_key:
-            st.error("Authentication required: Provide a Google Gemini API key in the sidebar.")
-        elif not video_id and not manual_transcript.strip():
-            st.warning("Input required: Enter a valid YouTube URL/ID or paste a transcript.")
-        elif task == "Custom Prompt" and not custom_prompt.strip():
-            st.warning("Please enter your custom prompt above.")
+    if st.button("🚀 Run Executive Analysis", type="primary", use_container_width=True):
+        if not api_key.strip():
+            st.error("Please enter your Google Gemini API Key in the sidebar first.")
         else:
-            service = GeminiVideoService(api_key=api_key)
-            watch_url = build_watch_url(video_id) if video_id else None
-            source_label = watch_url if watch_url else "Manual Transcript"
+            video_id = extract_video_id(raw_url)
+            if not video_id and not manual_transcript.strip():
+                st.error("Please provide a valid YouTube URL/ID or paste a manual transcript.")
+            elif mode == "Custom Prompt" and not custom_prompt.strip():
+                st.error("Please enter a custom instruction.")
+            else:
+                target_id = video_id or "manual_transcript"
+                with st.spinner(f"Analyzing with {model_name}..."):
+                    try:
+                        res = run_cached_analysis(
+                            api_key=api_key,
+                            model_name=model_name,
+                            video_id=target_id,
+                            mode=mode,
+                            custom_prompt=custom_prompt,
+                            manual_transcript=manual_transcript,
+                        )
+                        st.session_state.summary_result = res
+                        st.session_state.summary_history.append(
+                            {
+                                "video_id": target_id,
+                                "mode": mode,
+                                "ingestion": res["ingestion_mode"],
+                            }
+                        )
+                    except Exception as exc:
+                        st.error(f"Analysis failed: {exc}")
 
-            with st.spinner(f"Analyzing with {model_choice}..."):
-                try:
-                    analysis = service.analyze(
-                        task=task,
-                        model=model_choice,
-                        video_url=watch_url,
-                        transcript_text=manual_transcript,
-                        custom_prompt=custom_prompt,
-                    )
-                    st.session_state.result = analysis
-                    st.session_state.last_source = source_label
-                    st.session_state.last_task = task
-                    st.session_state.history.append(
-                        {
-                            "task": task,
-                            "source": video_id or "Transcript",
-                            "mode": analysis.source_mode,
-                        }
-                    )
-                except VideoRestrictedError as vre:
-                    st.error(
-                        f"**Access Restricted:** {vre} "
-                        "Expand the **Fallback: Paste Transcript Manually** section above to analyze it via text."
-                    )
-                except Exception as exc:
-                    st.error(f"**Processing Error:** {exc}")
-
-    if st.session_state.result:
-        res = st.session_state.result
+    if st.session_state.summary_result:
+        res = st.session_state.summary_result
         st.divider()
+        m1, m2, m3, m4, m5 = st.columns(5)
+        m1.metric("Ingestion Mode", res["ingestion_mode"])
+        m2.metric("Model", res["model"])
+        m3.metric("Latency", f"{res['latency_sec']}s")
+        m4.metric("Input Tokens", f"{res['prompt_tokens']:,}")
+        m5.metric("Output Tokens", f"{res['output_tokens']:,}")
 
-        r1_c1, r1_c2 = st.columns(2)
-        r1_c1.metric("Ingestion Mode", res.source_mode, border=True)
-        r1_c2.metric("Model", res.model, border=True)
+        st.subheader(f"📋 {res['mode']}")
+        st.markdown(res["text"])
 
-        r2_c1, r2_c2, r2_c3 = st.columns(3)
-        r2_c1.metric("Latency", f"{res.latency_sec}s", border=True)
-        r2_c2.metric("Input Tokens", f"{res.prompt_tokens:,}", border=True)
-        r2_c3.metric("Output Tokens", f"{res.output_tokens:,}", border=True)
-
-        st.subheader(f"📋 {st.session_state.last_task}")
-        st.markdown(res.text)
-
-        st.divider()
+        source_label = build_youtube_url(res["video_id"]) if res["video_id"] != "manual_transcript" else "Manual Transcript"
         dl1, dl2 = st.columns(2)
         with dl1:
             st.download_button(
-                label="📄 Download TXT Report",
-                data=generate_txt_report(st.session_state.last_task, st.session_state.last_source, res.text),
-                file_name="video_intelligence_report.txt",
+                label="📄 Download Report (.TXT)",
+                data=generate_txt_report(res["mode"], source_label, res["text"]),
+                file_name=f"{res['video_id']}_summary.txt",
                 mime="text/plain",
                 use_container_width=True,
             )
         with dl2:
             st.download_button(
-                label="📘 Download DOCX Report",
-                data=generate_docx_report(st.session_state.last_task, st.session_state.last_source, res.text),
-                file_name="video_intelligence_report.docx",
+                label="📘 Download Report (.DOCX)",
+                data=generate_docx_report(res["mode"], source_label, res["text"]),
+                file_name=f"{res['video_id']}_summary.docx",
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 use_container_width=True,
             )
+
+# --- Fixed Dark Branding Footer ---
 render_brand_footer()
