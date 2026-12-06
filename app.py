@@ -1,3 +1,32 @@
+import re
+from collections import Counter
+import pandas as pd
+
+STOP_WORDS = {
+    "the", "and", "to", "of", "a", "in", "that", "is", "it", "for", "on", "with",
+    "as", "are", "this", "be", "at", "or", "from", "by", "an", "not", "but", "what",
+    "all", "were", "we", "when", "your", "can", "said", "there", "use", "each",
+    "which", "she", "do", "how", "their", "if", "will", "up", "other", "about",
+    "out", "many", "then", "them", "these", "so", "some", "her", "would", "make",
+    "like", "him", "into", "time", "has", "look", "two", "more", "go", "see", "no",
+    "way", "could", "my", "than", "first", "been", "call", "who", "its", "now",
+    "find", "long", "down", "day", "did", "get", "come", "made", "may", "part",
+    "you", "have", "they", "one", "just", "here", "also", "going", "very", "really"
+}
+
+def render_keyword_chart(chunks):
+    all_text = " ".join(
+        re.sub(r"\[.*?\]", "", doc.page_content).lower() for doc in chunks
+    )
+    words = [
+        w for w in re.findall(r"\b[a-z]{4,}\b", all_text) if w not in STOP_WORDS
+    ]
+    top_words = Counter(words).most_common(12)
+    if top_words:
+        df = pd.DataFrame(top_words, columns=["Keyword", "Mentions"]).set_index("Keyword")
+        st.caption("📊 **Top Video Keywords (Suggested Search Terms)**")
+        st.bar_chart(df, horizontal=True, height=280)
+
 import logging
 import streamlit as st
 from services.gemini_service import (
