@@ -88,11 +88,14 @@ def render_brand_footer() -> None:
     """Renders the fixed bottom branding bar."""
     st.markdown(
         """
-        <div class="brand-footer">
-            🎬 <strong>Gemini YouTube Video Intelligence & RAG</strong> &nbsp;|&nbsp;
-            Built by <a href="https://github.com" target="_blank">T A Srinivas (SRINIVASTA)</a>
-            &nbsp;•&nbsp; Powered by Google Gemini 2.5
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    <div class="footer">
+        <span>🪢 <strong>Tug-of-War Maths &amp; Engineering Arena</strong> • Built by <strong>T A Srinivas (Srinivasta)</strong> • Tanakala AI Solutions</span>
+        <span class="footer-separator">|</span>
+        <a href="https://www.linkedin.com/in/srinivas-t-a-557637119/" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+        <span class="footer-separator">•</span>
+        <a href="https://srinivasta.github.io" target="_blank" rel="noopener noreferrer">Website</a>
+        <span class="footer-separator">•</span>
+        <a href="mailto:tasrinivass@gmail.com">Email</a>
+    </div>
+    """
+    st.markdown(footer_html, unsafe_allow_html=True)
