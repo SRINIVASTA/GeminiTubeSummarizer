@@ -19,9 +19,10 @@ from utils.exporters import (
     generate_docx_report,
     clean_chat_history,
 )
+import io
 import re
 from collections import Counter
-import pandas as pd
+import matplotlib.pyplot as plt
 
 STOP_WORDS = {
     "the", "and", "to", "of", "a", "in", "that", "is", "it", "for", "on", "with",
@@ -42,11 +43,59 @@ def render_keyword_chart(chunks):
     words = [
         w for w in re.findall(r"\b[a-z]{4,}\b", all_text) if w not in STOP_WORDS
     ]
-    top_words = Counter(words).most_common(12)
-    if top_words:
-        df = pd.DataFrame(top_words, columns=["Keyword", "Mentions"]).set_index("Keyword")
-        st.caption("📊 **Top Video Keywords (Suggested Search Terms)**")
-        st.bar_chart(df, horizontal=True, height=280)
+    top_words = Counter(words).most_common(10)
+    if not top_words:
+        return
+
+    # Reverse order so highest count appears at the top of the horizontal bar chart
+    labels = [w[0].capitalize() for w in reversed(top_words)]
+    counts = [w[1] for w in reversed(top_words)]
+
+    fig, ax = plt.subplots(figsize=(8, 3.6), dpi=150)
+    fig.patch.set_alpha(0.0)  # Transparent outer background for dark/light mode
+    ax.set_facecolor("#0E1117")
+
+    bars = ax.barh(labels, counts, color="#4F8BF9", height=0.6, edgecolor="none")
+
+    # Add exact count numbers at the end of each bar
+    for bar in bars:
+        width = bar.get_width()
+        ax.text(
+            width + 0.15,
+            bar.get_y() + bar.get_height() / 2,
+            f"{int(width)}",
+            va="center",
+            ha="left",
+            color="#FAFAFA",
+            fontsize=9,
+            fontweight="bold",
+        )
+
+    ax.set_title(
+        "Top 10 Video Keywords (Suggested Search Terms)",
+        color="#FAFAFA",
+        fontsize=11,
+        fontweight="bold",
+        pad=10,
+        loc="left",
+    )
+    ax.tick_params(axis="y", colors="#E0E0E0", labelsize=9.5)
+    ax.tick_params(axis="x", colors="#888888", labelsize=8)
+    ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
+    ax.set_xlim(0, max(counts) * 1.15)
+
+    for spine in ["top", "right"]:
+        ax.spines[spine].set_visible(False)
+    for spine in ["bottom", "left"]:
+        ax.spines[spine].set_color("#333333")
+
+    plt.tight_layout()
+    buf = io.BytesIO()
+    plt.savefig(buf, format="png", transparent=True)
+    plt.close(fig)
+    buf.seek(0)
+
+    st.image(buf, use_container_width=True)
 
 logging.basicConfig(
     level=logging.INFO,
