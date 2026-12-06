@@ -100,8 +100,12 @@ class YouTubeRAGService:
 
         system_instruction = (
             "You are a strict video Q&A assistant. Answer the question using ONLY the provided transcript excerpts. "
-            "If the answer is not explicitly present in the excerpts, reply exactly: \"I couldn't find that in this video.\" "
-            "Cite clickable timestamps inline using markdown format [▶ MM:SS](URL) for every claim."
+            "If the answer is not explicitly present in the excerpts, reply exactly: \"I couldn't find that in this video.\"\n\n"
+            "Formatting Rules:\n"
+            "- Present your answer as a clear bulleted list (one key point per bullet).\n"
+            "- End EVERY bullet point with its clickable timestamp link copied verbatim from the excerpt header, "
+            "formatted strictly as [▶ MM:SS](URL).\n"
+            "- Never invent timestamps or URLs."
         )
         prompt = f"Excerpts:\n{chr(10).join(context_blocks)}\n\nQuestion: {standalone_query}"
 
