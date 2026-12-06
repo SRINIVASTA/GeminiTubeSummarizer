@@ -3,3 +3,10 @@ google-genai>=1.0.0
 python-docx
 google-api-core
 pytest>=8.0.0
+langchain
+langchain-core
+langchain-community
+langchain-huggingface
+sentence-transformers
+faiss-cpu
+rank-bm25
