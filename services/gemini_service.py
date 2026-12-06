@@ -13,6 +13,8 @@ from google.api_core import retry
 
 logger = logging.getLogger(__name__)
 
+YT_BASE = "https://www.youtube.com"
+
 PROMPT_TEMPLATES = {
     "Executive Summary (3 sentences)": "Please summarize the video in 3 sentences.",
     "Key Takeaways & Action Items": "What are the key points or takeaways from this video?",
@@ -38,13 +40,13 @@ class VideoRestrictedError(Exception):
 def _gemini_timestamped_fallback(video_id: str, api_key: str) -> List[Dict[str, Any]]:
     """Uses Gemini 2.5 Flash multimodal video understanding when public captions don't exist."""
     client = genai.Client(api_key=api_key.strip())
-    watch_url = f"https://youtube.com{video_id}"
+    watch_url = YT_BASE + "/watch?v=" + video_id
     prompt = (
         "Provide a detailed chronological log of all spoken dialogue and visual scenes in this video with timestamps. "
         "Start every line with [MM:SS] followed by what is said or shown.\n"
         "Example:\n"
-        "[00:00] Jack asks Rose if she wants to go to a real party.\n"
-        "[00:08] They walk down to the third-class deck."
+        "[00:00] A motor and a small mirror are shown on a table.\n"
+        "[00:12] A laser pointer is aimed directly at the spinning mirror."
     )
     response = client.models.generate_content(
         model="gemini-2.5-flash",
@@ -60,7 +62,6 @@ def _gemini_timestamped_fallback(video_id: str, api_key: str) -> List[Dict[str, 
     raw_text = (response.text or "").strip()
 
     for line in raw_text.splitlines():
-        # Matches [00:12], **[00:12]**, 00:12 -, or (00:12)
         m = re.match(
             r"^[\*\-\s\[\(]*(\d{1,2}):(\d{2})(?::(\d{2}))?[\]\)\*\:\-\s]+(.+)$",
             line.strip(),
@@ -72,12 +73,10 @@ def _gemini_timestamped_fallback(video_id: str, api_key: str) -> List[Dict[str, 
                 start_sec = int(m.group(1)) * 60 + int(m.group(2))
             segments.append({"text": m.group(4).strip(), "start": float(start_sec), "duration": 5.0})
 
-    # Safety fallback: if Gemini returned paragraphs without timestamps, index as 00:00
     if not segments and raw_text:
         segments.append({"text": raw_text, "start": 0.0, "duration": 10.0})
 
     return segments
-
 def fetch_timestamped_captions(video_id: str, api_key: Optional[str] = None) -> List[Dict[str, Any]]:
     """
     Zero-dependency timestamped caption fetcher using YouTube InnerTube API & watch page XML,
@@ -87,7 +86,7 @@ def fetch_timestamped_captions(video_id: str, api_key: Optional[str] = None) -> 
 
     # 1. Try YouTube InnerTube Player API
     try:
-        innertube_url = "https://youtube.com"
+        innertube_url = YT_BASE + "/youtubei/v1/player?prettyPrint=false"
         payload = json.dumps(
             {
                 "context": {
@@ -121,7 +120,7 @@ def fetch_timestamped_captions(video_id: str, api_key: Optional[str] = None) -> 
     # 2. Fallback to standard watch page HTML scrape
     if not tracks:
         try:
-            watch_url = f"https://youtube.com{video_id}&bpctr=9999999999&has_verified=1"
+            watch_url = YT_BASE + "/watch?v=" + video_id + "&bpctr=9999999999&has_verified=1"
             req = urllib.request.Request(
                 watch_url,
                 headers={
