@@ -10,3 +10,4 @@ langchain-huggingface
 sentence-transformers
 faiss-cpu
 rank-bm25
+matplotlib
