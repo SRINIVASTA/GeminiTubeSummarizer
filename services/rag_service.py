@@ -21,14 +21,12 @@ class YouTubeRAGService:
         self.model_name = model_name
         self.client = genai.Client(api_key=gemini_api_key.strip())
 
-        # Keep your existing retry protection for 429 / 503
         is_retriable = lambda e: (isinstance(e, genai.errors.APIError) and e.code in {429, 503})
         if not hasattr(genai.models.Models.generate_content, "__wrapped__"):
             genai.models.Models.generate_content = retry.Retry(predicate=is_retriable)(
                 genai.models.Models.generate_content
             )
 
-        # Local Hybrid Retrieval + Re-ranking (zero API cost)
         self.embeddings = HuggingFaceEmbeddings(model_name="BAAI/bge-small-en-v1.5")
         self.vectorstore = FAISS.from_documents(documents, self.embeddings)
         self.bm25 = BM25Retriever.from_documents(documents)
@@ -84,7 +82,6 @@ class YouTubeRAGService:
         standalone_query = self.rewrite_query(question, chat_history)
         top_docs, best_score = self.retrieve_and_rerank(standalone_query)
 
-        # Relevance Gate: reject off-topic questions before calling Gemini
         if not top_docs or best_score < -2.0:
             return {
                 "answer": "I couldn't find that in this video.",
