@@ -7,10 +7,10 @@ import matplotlib.pyplot as plt
 import streamlit as st
 from wordcloud import WordCloud
 
-from services.gemini_service import GeminiYouTubeService, fetch_timestamped_captions
+from services.gemini_service import GeminiYouTubeService
 from services.rag_service import YouTubeRAGService
 from utils.validators import extract_video_id, extract_multiple_video_ids, build_youtube_url
-from utils.chunker import chunk_transcript_segments
+from utils.chunker import fetch_timestamped_captions, chunk_transcript_segments
 from utils.exporters import (
     generate_txt_report,
     generate_docx_report,
