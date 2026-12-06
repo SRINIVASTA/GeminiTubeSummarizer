@@ -136,7 +136,7 @@ with tab_rag:
                     for vid in video_ids:
                         st.write(f"Fetching zero-dependency captions for `{vid}`...")
                         try:
-                            segments = fetch_timestamped_captions(vid)
+                            segments = fetch_timestamped_captions(vid, api_key=api_key)
                             chunks = chunk_transcript_segments(video_id=vid, segments=segments)
                             all_chunks.extend(chunks)
                             loaded_ids.append(vid)
