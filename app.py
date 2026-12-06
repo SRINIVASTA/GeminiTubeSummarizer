@@ -233,31 +233,40 @@ with tab_rag:
                     except Exception as exc:
                         st.error(f"**RAG Error:** {exc}")
 
-        # Export Chat Session as TXT / DOCX
+        # Export Chat Session & Knowledge Base Chunks as TXT / DOCX
         if st.session_state.chat_messages:
             st.divider()
-            transcript_dump = "\n\n".join(
-                f"{m['role'].upper()}:\n{m['content']}" for m in st.session_state.chat_messages
-            )
+            transcript_dump = clean_chat_history(st.session_state.chat_messages)
             source_ids = ", ".join(st.session_state.indexed_videos)
+            kb_chunks = st.session_state.all_chunks
+
             c_txt, c_docx = st.columns(2)
             with c_txt:
                 st.download_button(
-                    label="📄 Export Chat Transcript (.TXT)",
-                    data=generate_txt_report("Multi-Video RAG Q&A", source_ids, transcript_dump),
-                    file_name="youtube_rag_chat.txt",
+                    label="📄 Export Chat & Chunks (.TXT)",
+                    data=generate_txt_report(
+                        "Multi-Video RAG Q&A",
+                        source_ids,
+                        transcript_dump,
+                        chunks=kb_chunks,
+                    ),
+                    file_name="youtube_rag_report.txt",
                     mime="text/plain",
                     use_container_width=True,
                 )
             with c_docx:
                 st.download_button(
-                    label="📘 Export Chat Transcript (.DOCX)",
-                    data=generate_docx_report("Multi-Video RAG Q&A", source_ids, transcript_dump),
-                    file_name="youtube_rag_chat.docx",
+                    label="📘 Export Chat & Chunks (.DOCX)",
+                    data=generate_docx_report(
+                        "Multi-Video RAG Q&A",
+                        source_ids,
+                        transcript_dump,
+                        chunks=kb_chunks,
+                    ),
+                    file_name="youtube_rag_report.docx",
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     use_container_width=True,
                 )
-
 # =====================================================================
 # TAB 2: EXISTING EXECUTIVE SUMMARIZER & DIRECT VIDEO ANALYSIS
 # =====================================================================
