@@ -204,10 +204,10 @@ with st.sidebar:
             st.caption(f"**{item['mode']}** — `{item['video_id']}` ({item['ingestion']})")
 
 # --- Main Workspace ---
-st.title("🎬 Gemini YouTube Video Intelligence & RAG")
+st.title("🎬 Gemini Video Intelligence & RAG (YouTube & Facebook)")
 st.markdown(
-    "Grounded multi-video RAG chatbot with clickable timestamps, hybrid search (FAISS + BM25), "
-    "cross-encoder re-ranking, and executive reporting."
+    "Grounded multi-video RAG chatbot across **YouTube** and **Facebook Reels/Videos** with clickable timestamps, "
+    "inline `.MP4` preview & download, hybrid search (FAISS + BM25), cross-encoder re-ranking, and executive reporting."
 )
 
 tab_rag, tab_summary = st.tabs(["💬 Multi-Video RAG Chatbot", "📋 Executive Summarizer"])
