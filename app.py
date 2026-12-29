@@ -12,11 +12,20 @@ from services.gemini_service import (
     VideoRestrictedError,
     fetch_timestamped_captions,
 )
+from services.facebook_service import (
+    extract_facebook_urls,
+    fetch_facebook_transcript,
+    summarize_facebook_video,
+)
 from services.rag_service import YouTubeRAGService
 from utils.validators import extract_video_id, extract_multiple_video_ids
 
 def build_youtube_url(video_id: str) -> str:
     return f"https://www.youtube.com/watch?v={video_id}"
+
+def build_facebook_url(fb_url: str) -> str:
+    return fb_url.strip()
+
 from utils.chunker import chunk_transcript_segments
 from utils.exporters import (
     generate_txt_report,
@@ -205,16 +214,33 @@ tab_rag, tab_summary = st.tabs(["💬 Multi-Video RAG Chatbot", "📋 Executive 
 # TAB 1: MULTI-VIDEO HYBRID RAG CHATBOT
 # ==============================================================================
 with tab_rag:
-    with st.expander("📥 Step 1: Load YouTube Videos into Knowledge Base", expanded=not bool(st.session_state.indexed_videos)):
-        raw_urls = st.text_area(
-            "YouTube URLs or 11-Character Video IDs (one per line or comma-separated)",
-            placeholder=(
-                "https://youtube.com"
-                "https://youtu.be"
-                "lw3skqIQPZA"
-            ),
-            height=100,
+    with st.expander("📥 Step 1: Load Videos into Knowledge Base", expanded=not bool(st.session_state.indexed_videos)):
+        rag_platform = st.radio(
+            "Select Video Platform:",
+            options=["YouTube", "Facebook"],
+            horizontal=True,
+            key="rag_platform_selector",
         )
+
+        if rag_platform == "YouTube":
+            raw_urls = st.text_area(
+                "YouTube URLs or 11-Character Video IDs (one per line or comma-separated)",
+                placeholder=(
+                    "https://youtube.com"
+                    "https://youtu.be"
+                    "lw3skqIQPZA"
+                ),
+                height=100,
+                key="yt_rag_urls",
+            )
+        else:
+            fb_rag_urls = st.text_area(
+                "Facebook Video or Reel URLs (one per line or comma-separated)",
+                placeholder="https://facebook.com",
+                height=100,
+                key="fb_rag_urls",
+            )
+
         col_build, col_clear = st.columns([3, 1])
         with col_build:
             build_btn = st.button("⚡ Build Hybrid RAG Index", type="primary", use_container_width=True)
@@ -230,14 +256,14 @@ with tab_rag:
         if build_btn:
             if not api_key.strip():
                 st.error("Please enter your Google Gemini API Key in the sidebar first.")
-            else:
+            elif rag_platform == "YouTube":
                 video_ids = extract_multiple_video_ids(raw_urls)
                 if not video_ids:
                     st.error("No valid YouTube URLs or 11-character video IDs found.")
                 else:
                     all_docs = []
                     loaded_ids = []
-                    with st.status("Ingesting transcripts & building FAISS + BM25 index...", expanded=True) as status:
+                    with st.status("Ingesting YouTube transcripts & building FAISS + BM25 index...", expanded=True) as status:
                         for vid in video_ids:
                             st.write(f"Fetching zero-dependency captions for `{vid}`...")
                             try:
@@ -270,7 +296,52 @@ with tab_rag:
                                 label=f"Knowledge Base Ready ({len(loaded_ids)} video(s), {len(all_docs)} chunks)",
                                 state="complete",
                             )
+            else:
+                fb_urls = extract_facebook_urls(fb_rag_urls)
+                if not fb_urls:
+                    st.error("No valid Facebook Video or Reel URLs found.")
+                else:
+                    all_docs = []
+                    loaded_ids = []
+                    with st.status("Downloading Facebook video(s) & building FAISS + BM25 index...", expanded=True) as status:
+                        for url in fb_urls:
+                            clean_url = build_facebook_url(url)
+                            fb_label = clean_url.rstrip("/").split("/")[-1] or "facebook_video"
+                            st.write(f"Downloading & transcribing `{fb_label}` via Gemini...")
+                            try:
+                                segments = fetch_facebook_transcript(
+                                    clean_url, api_key=api_key, model_name=model_name
+                                )
+                            except Exception as err:
+                                st.warning(f"⚠️ Could not process `{clean_url}`: {err}")
+                                continue
+                            if not segments:
+                                st.warning(f"⚠️ No speech/text segments extracted for `{clean_url}`.")
+                                continue
+                            docs = chunk_transcript_segments(fb_label, segments)
+                            for d in docs:
+                                d.metadata["url"] = clean_url
+                            all_docs.extend(docs)
+                            loaded_ids.append(fb_label)
+                            st.write(f"✅ `{fb_label}`: {len(docs)} timestamped chunks created.")
 
+                        if not all_docs:
+                            status.update(label="Failed to extract content from any provided Facebook video.", state="error")
+                        else:
+                            st.write("Embedding with BGE & indexing into FAISS + BM25 + Cross-Encoder...")
+                            st.session_state.rag_service = YouTubeRAGService(
+                                documents=all_docs,
+                                gemini_api_key=api_key,
+                                model_name=model_name,
+                            )
+                            st.session_state.indexed_videos = loaded_ids
+                            st.session_state.all_chunks = all_docs
+                            st.session_state.chat_messages = []
+                            st.session_state.rag_telemetry = None
+                            status.update(
+                                label=f"Knowledge Base Ready ({len(loaded_ids)} video(s), {len(all_docs)} chunks)",
+                                state="complete",
+                            )
     if st.session_state.rag_service is not None:
         st.info(f"**Active Knowledge Base:** {', '.join(f'`{v}`' for v in st.session_state.indexed_videos)}")
 
@@ -390,10 +461,23 @@ with tab_summary:
             placeholder="e.g., Extract all technical architecture decisions and tools mentioned.",
         )
 
-    raw_url = st.text_input(
-        "Single YouTube URL or Video ID",
-        placeholder="e.g., https://youtube.com or wjZofJX0v4M",
+    sum_platform = st.radio(
+        "Select Video Platform:",
+        options=["YouTube", "Facebook"],
+        horizontal=True,
+        key="summary_platform_selector",
     )
+
+    if sum_platform == "YouTube":
+        raw_url = st.text_input(
+            "Single YouTube URL or Video ID",
+            placeholder="e.g., https://youtube.com or wjZofJX0v4M",
+        )
+    else:
+        fb_sum_url = st.text_input(
+            "Single Facebook Video or Reel URL",
+            placeholder="e.g., https://facebook.com",
+        )
 
     with st.expander("📝 Fallback: Paste Transcript Manually (for restricted videos)"):
         manual_transcript = st.text_area(
@@ -405,12 +489,71 @@ with tab_summary:
     if st.button("🚀 Run Executive Analysis", type="primary", use_container_width=True):
         if not api_key.strip():
             st.error("Please enter your Google Gemini API Key in the sidebar first.")
+        elif mode == "Custom Prompt" and not custom_prompt.strip():
+            st.error("Please enter a custom instruction.")
+        elif sum_platform == "Facebook":
+            fb_urls = extract_facebook_urls(fb_sum_url)
+            if not fb_urls and not manual_transcript.strip():
+                st.error("Please provide a valid Facebook Video/Reel URL or paste a manual transcript.")
+            elif manual_transcript.strip():
+                with st.spinner(f"Analyzing manual transcript with {model_name}..."):
+                    try:
+                        res = run_cached_analysis(
+                            api_key=api_key,
+                            model_name=model_name,
+                            video_id="manual_transcript",
+                            mode=mode,
+                            custom_prompt=custom_prompt,
+                            manual_transcript=manual_transcript,
+                        )
+                        st.session_state.summary_result = res
+                        st.session_state.summary_history.append(
+                            {
+                                "video_id": "manual_transcript",
+                                "mode": mode,
+                                "ingestion": res["ingestion_mode"],
+                            }
+                        )
+                    except Exception as exc:
+                        st.error(f"Analysis failed: {exc}")
+            else:
+                target_fb = build_facebook_url(fb_urls[0])
+                fb_label = target_fb.rstrip("/").split("/")[-1] or "facebook_video"
+                task_prompt = custom_prompt if mode == "Custom Prompt" else f"Provide a {mode} of this video."
+                with st.spinner(f"Downloading & analyzing Facebook video with {model_name}..."):
+                    try:
+                        import time as _time
+                        t0 = _time.time()
+                        fb_resp = summarize_facebook_video(
+                            target_fb, api_key=api_key, prompt=task_prompt, model_name=model_name
+                        )
+                        latency = round(_time.time() - t0, 2)
+                        usage = getattr(fb_resp, "usage_metadata", None)
+                        res = {
+                            "video_id": fb_label,
+                            "source_url": target_fb,
+                            "mode": mode,
+                            "text": fb_resp.text,
+                            "model": model_name,
+                            "latency_sec": latency,
+                            "prompt_tokens": getattr(usage, "prompt_token_count", 0) or 0,
+                            "output_tokens": getattr(usage, "candidates_token_count", 0) or 0,
+                            "ingestion_mode": "Facebook Download + File API",
+                        }
+                        st.session_state.summary_result = res
+                        st.session_state.summary_history.append(
+                            {
+                                "video_id": fb_label,
+                                "mode": mode,
+                                "ingestion": res["ingestion_mode"],
+                            }
+                        )
+                    except Exception as exc:
+                        st.error(f"Facebook analysis failed: {exc}")
         else:
             video_id = extract_video_id(raw_url)
             if not video_id and not manual_transcript.strip():
                 st.error("Please provide a valid YouTube URL/ID or paste a manual transcript.")
-            elif mode == "Custom Prompt" and not custom_prompt.strip():
-                st.error("Please enter a custom instruction.")
             else:
                 target_id = video_id or "manual_transcript"
                 with st.spinner(f"Analyzing with {model_name}..."):
@@ -454,7 +597,13 @@ with tab_summary:
         st.subheader(f"📋 {res['mode']}")
         st.markdown(res["text"])
 
-        source_label = build_youtube_url(res["video_id"]) if res["video_id"] != "manual_transcript" else "Manual Transcript"
+        if res.get("source_url"):
+            source_label = res["source_url"]
+        elif res["video_id"] != "manual_transcript":
+            source_label = build_youtube_url(res["video_id"])
+        else:
+            source_label = "Manual Transcript"
+
         dl1, dl2 = st.columns(2)
         with dl1:
             st.download_button(
