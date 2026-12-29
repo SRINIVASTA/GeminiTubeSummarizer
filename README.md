@@ -1,24 +1,25 @@
 # 🎬 Gemini Video Intelligence & Multi-Video RAG (YouTube & Facebook)
 
-A cloud-ready Streamlit web application for **Multi-Video Hybrid RAG Q&A**, **Executive Video Summarization** across **YouTube and Facebook**, **Word Cloud Topic Analytics**, and structured **TXT/DOCX Intelligence Reporting** powered by **Google Gemini 2.5 Flash & Pro**.
+A cloud-ready Streamlit web application for **Multi-Video Hybrid RAG Q&A**, **Executive Video Summarization** across **YouTube and Facebook**, **Inline Facebook `.MP4` Preview & Local Download**, **Word Cloud Topic Analytics**, and structured **TXT/DOCX Intelligence Reporting** powered by **Google Gemini 2.5 Flash & Pro**.
 
 ## About
 
 **Gemini Video Intelligence & RAG** provides an enterprise-grade, dual-mode workspace for turning single or multiple YouTube videos, YouTube Shorts, Facebook Reels/Videos, or raw video transcripts into a searchable knowledge base and executive report suite with live token and latency telemetry.
 
-Built and maintained by [@SRINIVASTA](https://github.com/SRINIVASTA), this repository combines **FAISS + BM25 Hybrid Search**, **Reciprocal Rank Fusion (RRF)**, **Cross-Encoder Re-Ranking (`ms-marco-MiniLM-L-6-v2`)**, **Conversational Query Rewriting**, **Direct YouTube Multimodal Video Streaming**, and **Automated Facebook Video Ingestion (`yt-dlp` + Gemini File API)**.
+Built and maintained by [@SRINIVASTA](https://github.com/SRINIVASTA), this repository combines **FAISS + BM25 Hybrid Search**, **Reciprocal Rank Fusion (RRF)**, **Cross-Encoder Re-Ranking (`ms-marco-MiniLM-L-6-v2`)**, **Conversational Query Rewriting**, **Direct YouTube Multimodal Video Streaming**, and **Automated Facebook Video Ingestion, Preview & `.MP4` Download (`yt-dlp` + Gemini File API)**.
 
 <img src="assets/desktop.png">
 
 ## Modules in this repo
 
 
+
 | Module | Description |
 | :--- | :--- |
-| `app.py` | Stateful dual-tab Streamlit web interface featuring separate **YouTube** and **Facebook** platform selectors, the **Multi-Video RAG Chatbot**, **Executive Summarizer**, **Word Cloud** visualizer, live sidebar telemetry, and instant report downloads. |
+| `app.py` | Stateful dual-tab Streamlit web interface featuring separate **YouTube** and **Facebook** platform selectors, inline Facebook `.MP4` video preview and download, the **Multi-Video RAG Chatbot**, **Executive Summarizer**, **Word Cloud** visualizer, live sidebar telemetry, and instant report downloads. |
 | `services/rag_service.py` | Hybrid retrieval & re-ranking engine combining **BGE (`BAAI/bge-small-en-v1.5`) FAISS** vector search, **BM25** lexical search, **Reciprocal Rank Fusion**, **Cross-Encoder** scoring, conversational query rewriting, and cited-only timestamp filtering. |
 | `services/gemini_service.py` | Core Gemini 2.5 API client (`gemini-2.5-flash` / `gemini-2.5-pro`) with exponential backoff retries (`429`/`503`), direct YouTube `FileData` streaming, and zero-dependency caption extraction. |
-| `services/facebook_service.py` | Dedicated Facebook video and Reel ingestion module using `yt-dlp` extraction and the **Gemini File API** to generate timestamped transcript segments for RAG indexing and direct multimodal summaries. |
+| `services/facebook_service.py` | Dedicated Facebook video and Reel ingestion module using `yt-dlp` extraction (`download_facebook_video_bytes`) and the **Gemini File API** to generate timestamped transcript segments for RAG indexing, direct multimodal summaries, and local `.MP4` downloads. |
 | `utils/chunker.py` | Sliding-window transcript segmenter that groups captions into timestamped LangChain `Document` chunks with deep-linked source URLs (`&t=Xs` for YouTube and canonical links for Facebook). |
 | `utils/validators.py` | Regex-based single and multi-video YouTube URL and 11-character ID extractor (`watch?v=`, `shorts/`, `youtu.be/`, `embed/`, or bare IDs) with canonical URL normalization. |
 | `utils/exporters.py` | Structured report generator that filters out empty/failed turns, bundles all indexed knowledge base chunks, and builds timestamped `.txt` and formatted `.docx` Word intelligence reports. |
@@ -47,28 +48,29 @@ flowchart TD
   node_facebook{{"Facebook"}}
 
   %% Layered Connections
-  node_video_analyst -->|"submits video & questions"| node_geminitube_workspace
-  node_geminitube_workspace -->|"validates IDs"| node_video_id_validator
-  node_geminitube_workspace -->|"requests captions / summary"| node_caption_and_gemini_service
-  node_geminitube_workspace -->|"requests FB transcript / summary"| node_facebook_video_service
-  node_geminitube_workspace -->|"segments captions"| node_timestamped_chunker
+  node_video_analyst -->|"submits URLs & questions"| node_geminitube_workspace
+  node_geminitube_workspace -->|"validates YouTube IDs"| node_video_id_validator
+  node_geminitube_workspace -->|"requests YT captions / summary"| node_caption_and_gemini_service
+  node_geminitube_workspace -->|"requests FB .MP4 / transcript / summary"| node_facebook_video_service
+  node_facebook_video_service -.->|"returns .MP4 preview & download"| node_geminitube_workspace
+  node_geminitube_workspace -->|"segments transcripts"| node_timestamped_chunker
   node_timestamped_chunker -.->|"feeds chunks"| node_hybrid_rag_engine
   node_geminitube_workspace -->|"asks questions"| node_hybrid_rag_engine
   node_geminitube_workspace -->|"renders UI & charts"| node_ui_components
-  node_geminitube_workspace -->|"exports reports"| node_txt_and_docx_exporters
+  node_geminitube_workspace -->|"exports TXT & DOCX reports"| node_txt_and_docx_exporters
 
   %% Service-to-External Connections
-  node_caption_and_gemini_service -->|"fetches captions"| node_youtube
+  node_caption_and_gemini_service -->|"fetches captions & streams"| node_youtube
   node_caption_and_gemini_service -->|"summarizes & transcribes"| node_google_gemini
-  node_facebook_video_service -->|"downloads video via yt-dlp"| node_facebook
-  node_facebook_video_service -->|"uploads & summarizes"| node_google_gemini
+  node_facebook_video_service -->|"downloads .MP4 via yt-dlp"| node_facebook
+  node_facebook_video_service -->|"uploads File API & summarizes"| node_google_gemini
   node_hybrid_rag_engine -->|"rewrites query & answers"| node_google_gemini
   node_legacy_summarizer -->|"summarizes directly"| node_google_gemini
 ```
 
 ### Key Capabilities
 
-* **Dual-Platform Video Ingestion (YouTube & Facebook):** Switch seamlessly between **YouTube** (via direct multimodal `FileData` streaming and zero-dependency caption extraction) and **Facebook Reels/Videos** (via automated `yt-dlp` extraction and Gemini File API processing).
+* **Dual-Platform Video Ingestion & Local Save (YouTube & Facebook):** Switch seamlessly between **YouTube** (via direct multimodal `FileData` streaming and zero-dependency caption extraction) and **Facebook Reels/Videos** (via automated `yt-dlp` extraction, inline video preview, one-click `.MP4` download, and Gemini File API processing).
 * **Grounded Multi-Video RAG Chatbot:** Index one or multiple YouTube or Facebook videos simultaneously, ask follow-up questions with **conversational query rewriting**, and jump directly to exact video moments via verified clickable timestamps (`[▶ MM:SS](URL)`).
 * **Hybrid Retrieval & Cross-Encoder Re-Ranking:** Blends semantic dense retrieval (**FAISS + `BAAI/bge-small-en-v1.5`**) with keyword sparse retrieval (**BM25**), merges rankings via **Reciprocal Rank Fusion**, and scores top passages with **`cross-encoder/ms-marco-MiniLM-L-6-v2`**.
 * **Visual Topic Analytics & Chunk Inspector:** Generates a dark-themed **Word Cloud** alongside an interactive timestamped chunk viewer so users can spot key themes and suggested search terms at a glance.
@@ -148,7 +150,7 @@ This repository is licensed under the MIT License — Copyright (c) 2026 [SRINIV
 
 ## Disclaimer
 
-This project is intended for personal productivity, research, and content summarization. Users are responsible for complying with YouTube's Terms of Service, Meta/Facebook's Terms of Service, Google's Generative AI API policies, and applicable copyright guidelines when processing or distributing video transcripts and summaries.
+This project is intended for personal productivity, research, and content summarization. Users are responsible for complying with YouTube's Terms of Service, Meta/Facebook's Terms of Service, Google's Generative AI API policies, and applicable copyright guidelines when downloading, processing, or distributing video files, transcripts, and summaries.
 
 ## ⭐ Support & Contribution
 
