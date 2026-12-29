@@ -22,8 +22,8 @@ Built and maintained by [@SRINIVASTA](https://github.com/SRINIVASTA), this repos
 | `utils/exporters.py` | Structured report generator that filters out empty/failed turns, bundles all indexed knowledge base chunks, and builds timestamped `.txt` and formatted `.docx` Word intelligence reports. |
 
 ### Architecture & Workflow
-```
-````mermaid
+
+```mermaid
 flowchart TD
   %% Interfaces
   node_video_analyst(("Video analyst"))
@@ -62,7 +62,6 @@ flowchart TD
   node_facebook_video_service -->|"uploads & summarizes"| node_google_gemini
   node_hybrid_rag_engine -->|"rewrites query & answers"| node_google_gemini
   node_legacy_summarizer -->|"summarizes directly"| node_google_gemini
-`````
 ```
 
 ### Key Capabilities
