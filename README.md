@@ -27,45 +27,81 @@ Built and maintained by [@SRINIVASTA](https://github.com/SRINIVASTA), this repos
 ### Architecture & Workflow
 
 ```mermaid
-flowchart TD
+flowchart LR
   %% Interfaces
-  node_video_analyst(("Video analyst"))
-  node_geminitube_workspace["GeminiTube workspace<br/>[app.py]"]
-  node_legacy_summarizer["Legacy summarizer<br/>[p.py]"]
+  node_video_analyst(("Video Analyst"))
+  node_geminitube_workspace["GeminiTube Workspace<br/>[app.py]"]
+  node_legacy_summarizer["Legacy Summarizer<br/>[p.py]"]
 
   %% Internal Modules
-  node_video_id_validator["Video ID validator<br/>[validators.py]"]
-  node_caption_and_gemini_service["Caption and Gemini service<br/>[gemini_service.py]"]
-  node_facebook_video_service["Facebook video service<br/>[facebook_service.py]"]
-  node_timestamped_chunker["Timestamped chunker<br/>[chunker.py]"]
-  node_hybrid_rag_engine["Hybrid RAG engine<br/>[rag_service.py]"]
-  node_ui_components["UI components<br/>[ui_components.py]"]
-  node_txt_and_docx_exporters["TXT and DOCX exporters<br/>[exporters.py]"]
+  subgraph Core_Services ["Services & Utilities"]
+    direction TB
+    node_video_id_validator["Video ID Validator<br/>[validators.py]"]
+    node_caption_and_gemini_service["YouTube & Gemini Service<br/>[gemini_service.py]"]
+    node_facebook_video_service["Facebook Video Service<br/>[facebook_service.py]"]
+    node_timestamped_chunker["Timestamped Chunker<br/>[chunker.py]"]
+    node_hybrid_rag_engine["Hybrid RAG Engine<br/>[rag_service.py]"]
+    node_ui_components["UI Components<br/>[ui_components.py]"]
+    node_txt_and_docx_exporters["TXT & DOCX Exporters<br/>[exporters.py]"]
+  end
 
   %% External Services
-  node_google_gemini{{"Google Gemini"}}
-  node_youtube{{"YouTube"}}
-  node_facebook{{"Facebook"}}
+  subgraph External_APIs ["External Platforms & AI"]
+    direction TB
+    node_youtube{{"YouTube"}}
+    node_facebook{{"Facebook"}}
+    node_google_gemini{{"Google Gemini 2.5"}}
+  end
 
-  %% Layered Connections
-  node_video_analyst -->|"submits URLs & questions"| node_geminitube_workspace
-  node_geminitube_workspace -->|"validates YouTube IDs"| node_video_id_validator
-  node_geminitube_workspace -->|"requests YT captions / summary"| node_caption_and_gemini_service
-  node_geminitube_workspace -->|"requests FB .MP4 / transcript / summary"| node_facebook_video_service
-  node_facebook_video_service -.->|"returns .MP4 preview & download"| node_geminitube_workspace
-  node_geminitube_workspace -->|"segments transcripts"| node_timestamped_chunker
-  node_timestamped_chunker -.->|"feeds chunks"| node_hybrid_rag_engine
-  node_geminitube_workspace -->|"asks questions"| node_hybrid_rag_engine
-  node_geminitube_workspace -->|"renders UI & charts"| node_ui_components
-  node_geminitube_workspace -->|"exports TXT & DOCX reports"| node_txt_and_docx_exporters
+  %% Animated Live Data Flows
+  node_video_analyst e1@==>|"Submits URLs & Queries"| node_geminitube_workspace
+  e1@{ animate: true }
 
-  %% Service-to-External Connections
-  node_caption_and_gemini_service -->|"fetches captions & streams"| node_youtube
-  node_caption_and_gemini_service -->|"summarizes & transcribes"| node_google_gemini
-  node_facebook_video_service -->|"downloads .MP4 via yt-dlp"| node_facebook
-  node_facebook_video_service -->|"uploads File API & summarizes"| node_google_gemini
-  node_hybrid_rag_engine -->|"rewrites query & answers"| node_google_gemini
-  node_legacy_summarizer -->|"summarizes directly"| node_google_gemini
+  node_geminitube_workspace e2@-->|"Validates IDs"| node_video_id_validator
+  e2@{ animate: true }
+
+  node_geminitube_workspace e3@-->|"YT Captions / Stream"| node_caption_and_gemini_service
+  e3@{ animate: true }
+
+  node_geminitube_workspace e4@-->|"FB .MP4 / Transcript"| node_facebook_video_service
+  e4@{ animate: true }
+
+  node_facebook_video_service e5@-.->|"Inline .MP4 & Download"| node_geminitube_workspace
+  e5@{ animate: true }
+
+  node_geminitube_workspace e6@-->|"Segments Text"| node_timestamped_chunker
+  e6@{ animate: true }
+
+  node_timestamped_chunker e7@==>|"Indexes Chunks"| node_hybrid_rag_engine
+  e7@{ animate: true }
+
+  node_geminitube_workspace e8@==>|"Hybrid Search & Re-Rank"| node_hybrid_rag_engine
+  e8@{ animate: true }
+
+  node_geminitube_workspace e9@-->|"Word Cloud & Telemetry"| node_ui_components
+  e9@{ animate: true }
+
+  node_geminitube_workspace e10@-->|"Exports .TXT / .DOCX"| node_txt_and_docx_exporters
+  e10@{ animate: true }
+
+  %% External Service Connections
+  node_caption_and_gemini_service e11@<-->|"Captions & Stream"| node_youtube
+  e11@{ animate: true }
+
+  node_caption_and_gemini_service e12@<-->|"Multimodal Inference"| node_google_gemini
+  e12@{ animate: true }
+
+  node_facebook_video_service e13@<-->|"yt-dlp .MP4 Extract"| node_facebook
+  e13@{ animate: true }
+
+  node_facebook_video_service e14@<-->|"File API & Summary"| node_google_gemini
+  e14@{ animate: true }
+
+  node_hybrid_rag_engine e15@<-->|"Query Rewrite & RAG"| node_google_gemini
+  e15@{ animate: true }
+
+  node_legacy_summarizer e16@<-->|"Direct Summary"| node_google_gemini
+  e16@{ animate: true }
 ```
 
 ### Key Capabilities
