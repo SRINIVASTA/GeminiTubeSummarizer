@@ -85,3 +85,26 @@ def summarize_facebook_video(fb_url: str, api_key: str, prompt: str, model_name:
         return response
     finally:
         client.files.delete(name=uploaded_file.name)
+
+def download_facebook_video_bytes(fb_url: str) -> bytes:
+    """Downloads a Facebook Reel/Video via yt-dlp and returns the MP4 bytes."""
+    temp_dir = tempfile.mkdtemp()
+    temp_path = os.path.join(temp_dir, "fb_video.mp4")
+
+    ydl_opts = {
+        "format": "best[ext=mp4]/best",
+        "outtmpl": temp_path,
+        "quiet": True,
+        "no_warnings": True,
+    }
+
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            ydl.download([fb_url])
+
+        with open(temp_path, "rb") as f:
+            return f.read()
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
