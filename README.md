@@ -27,7 +27,7 @@ Built and maintained by [@SRINIVASTA](https://github.com/SRINIVASTA), this repos
 ### Architecture & Workflow
 
 ```mermaid
-flowchart LR
+flowchart TD
   %% Interfaces
   node_video_analyst(("Video Analyst"))
   node_geminitube_workspace["GeminiTube Workspace<br/>[app.py]"]
@@ -35,7 +35,7 @@ flowchart LR
 
   %% Internal Modules
   subgraph Core_Services ["Services & Utilities"]
-    direction TB
+    direction LR
     node_video_id_validator["Video ID Validator<br/>[validators.py]"]
     node_caption_and_gemini_service["YouTube & Gemini Service<br/>[gemini_service.py]"]
     node_facebook_video_service["Facebook Video Service<br/>[facebook_service.py]"]
@@ -47,7 +47,7 @@ flowchart LR
 
   %% External Services
   subgraph External_APIs ["External Platforms & AI"]
-    direction TB
+    direction LR
     node_youtube{{"YouTube"}}
     node_facebook{{"Facebook"}}
     node_google_gemini{{"Google Gemini 2.5"}}
@@ -57,7 +57,7 @@ flowchart LR
   node_video_analyst e1@==>|"Submits URLs & Queries"| node_geminitube_workspace
   e1@{ animate: true }
 
-  node_geminitube_workspace e2@-->|"Validates IDs"| node_video_id_validator
+  node_geminitube_workspace e2@-->|"Validates YouTube IDs"| node_video_id_validator
   e2@{ animate: true }
 
   node_geminitube_workspace e3@-->|"YT Captions / Stream"| node_caption_and_gemini_service
@@ -69,7 +69,7 @@ flowchart LR
   node_facebook_video_service e5@-.->|"Inline .MP4 & Download"| node_geminitube_workspace
   e5@{ animate: true }
 
-  node_geminitube_workspace e6@-->|"Segments Text"| node_timestamped_chunker
+  node_geminitube_workspace e6@-->|"Segments Transcripts"| node_timestamped_chunker
   e6@{ animate: true }
 
   node_timestamped_chunker e7@==>|"Indexes Chunks"| node_hybrid_rag_engine
