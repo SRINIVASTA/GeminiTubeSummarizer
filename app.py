@@ -16,7 +16,9 @@ from services.facebook_service import (
     extract_facebook_urls,
     fetch_facebook_transcript,
     summarize_facebook_video,
+    download_facebook_video_bytes,
 )
+
 from services.rag_service import YouTubeRAGService
 from utils.validators import extract_video_id, extract_multiple_video_ids
 
@@ -241,6 +243,31 @@ with tab_rag:
                 key="fb_rag_urls",
             )
 
+            if st.button("⬇️ Fetch Facebook Video (.MP4)", key="fetch_fb_mp4_btn"):
+                fb_urls = extract_facebook_urls(fb_rag_urls)
+                if not fb_urls:
+                    st.error("Please enter a valid Facebook Video or Reel URL.")
+                else:
+                    target_url = build_facebook_url(fb_urls[0])
+                    fb_id = target_url.rstrip("/").split("/")[-1] or "facebook_reel"
+                    with st.spinner("Downloading Facebook video..."):
+                        try:
+                            video_bytes = download_facebook_video_bytes(target_url)
+                            st.session_state["fb_video_bytes"] = video_bytes
+                            st.session_state["fb_video_name"] = f"{fb_id}.mp4"
+                        except Exception as exc:
+                            st.error(f"Download failed (Facebook may require login on cloud servers): {exc}")
+
+            if st.session_state.get("fb_video_bytes"):
+                st.video(st.session_state["fb_video_bytes"])
+                st.download_button(
+                    label="💾 Save Video to Computer (.MP4)",
+                    data=st.session_state["fb_video_bytes"],
+                    file_name=st.session_state.get("fb_video_name", "facebook_video.mp4"),
+                    mime="video/mp4",
+                    use_container_width=True,
+                )
+
         col_build, col_clear = st.columns([3, 1])
         with col_build:
             build_btn = st.button("⚡ Build Hybrid RAG Index", type="primary", use_container_width=True)
@@ -251,6 +278,8 @@ with tab_rag:
                 st.session_state.all_chunks = []
                 st.session_state.chat_messages = []
                 st.session_state.rag_telemetry = None
+                st.session_state.pop("fb_video_bytes", None)
+                st.session_state.pop("fb_video_name", None)
                 st.rerun()
 
         if build_btn:
